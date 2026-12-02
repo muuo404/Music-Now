@@ -4,7 +4,10 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cloudmint.musicnow.data.GoogleSession
+import com.cloudmint.musicnow.data.GitHubRelease
 import com.cloudmint.musicnow.data.LocalStore
+import com.cloudmint.musicnow.data.UpdateCheck
+import com.cloudmint.musicnow.data.UpdateRepository
 import com.cloudmint.musicnow.data.SpotifyPlaylistEntry
 import com.cloudmint.musicnow.data.SpotifyRepository
 import com.cloudmint.musicnow.data.SpotifySession
@@ -106,6 +109,32 @@ data class SpotifyUiState(
 )
 
 class AppViewModel : ViewModel() {
+
+    private var updateRepository: UpdateRepository? = null
+    private var updateLaunch = 0
+    private val _availableUpdate = MutableStateFlow<GitHubRelease?>(null)
+    val availableUpdate: StateFlow<GitHubRelease?> = _availableUpdate.asStateFlow()
+
+    fun attachUpdates(repository: UpdateRepository) {
+        updateRepository = repository
+    }
+
+    fun onLauncherEntry() {
+        val repository = updateRepository ?: return
+        val launch = ++updateLaunch
+        _availableUpdate.value = repository.cachedNewer()
+        viewModelScope.launch {
+            val result = repository.check()
+            if (launch == updateLaunch && result is UpdateCheck.Newer) {
+                _availableUpdate.value = result.release
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        updateLaunch++
+        _availableUpdate.value = null
+    }
 
     private val _backStack = MutableStateFlow<List<NavRoute>>(listOf(NavRoute.Home))
     val backStack: StateFlow<List<NavRoute>> = _backStack.asStateFlow()
