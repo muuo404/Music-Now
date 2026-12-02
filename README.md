@@ -1,0 +1,50 @@
+<div align="center">
+  <img src="app/src/main/res/drawable/ytm_rs_logo.png" width="96" height="96" alt="MusicNow Logo" />
+  <h1>MusicNow</h1>
+  <p><strong>A fast, customizable YouTube Music player for Android</strong></p>
+  <p>
+    <a href="https://github.com/dennismutuku2005/music-now/releases">
+      <img src="https://img.shields.io/github/v/release/dennismutuku2005/music-now?label=Download&color=FF3048" alt="Latest Release" />
+    </a>
+    <img src="https://img.shields.io/badge/Platform-Android%207.0%2B-3DDC84" alt="Android 7.0+" />
+    <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License GPL-3.0" />
+  </p>
+</div>
+
+---
+
+## About
+
+**MusicNow** is an open-source Android music player inspired by the design of [ytm-rs](https://github.com/grapedjuice/ytm-rs). It brings streaming music, music videos, live word-synced lyrics, offline downloads, and visual themes together in a clean, responsive app.
+
+## Features
+
+- **Custom Themes & Dynamic Artwork**: Choose from six distinct visual styles (`ytm-rs`, `YouTube Music`, `Spotify`, `Apple Music`, `Tidal`, and `Minimalist`), switch between light and dark modes, pick custom accent colors, and enjoy backgrounds that smoothly match your current album cover.
+- **Music & Video Switching**: Listen in audio mode or switch to the **Video** tab inside Now Playing to watch the music video seamlessly from the exact same timestamp.
+- **Word-by-Word Karaoke Lyrics**: Sing along with smooth, frame-synced word highlights, instrumental break indicators, and tap-to-seek navigation on any lyric line.
+- **Offline Downloads**: Download tracks, albums, and playlists directly to your phone for offline listening, and view or manage saved storage inside Library and Settings.
+- **Background Playback Controls**: Control play, pause, next, and previous track skips smoothly from your lock screen, notification shade, or Bluetooth headphones and speakers.
+- **YouTube Music Account Sync**: Sign in with your Google account to unlock personalized Home mixes, Liked Songs, saved albums, followed artists, playlists, and listening history.
+- **Import from Spotify**: Link your Spotify account or paste a Spotify playlist link in Settings to bring your playlists and Liked Songs into your MusicNow library.
+- **Explore, Search & Equalizer**: Browse charts, moods, and genres, search quickly across songs, albums, and artists, tune playback with a 10-band equalizer, or set a sleep timer.
+
+## Download & Install
+
+1. Open the [Releases](https://github.com/dennismutuku2005/music-now/releases) page on your phone and download the latest `.apk` file.
+2. Tap the downloaded file to start installation (requires **Android 7.0** or newer).
+3. If Android asks for permission to install apps from your browser or file manager, allow it and finish installing.
+4. Open **MusicNow** and start listening right away—signing in is optional.
+
+## Quick Tips
+
+- **Personalize the look**: Visit **Settings** to preview themes, change the cover shape, adjust background brightness, or choose your preferred audio quality.
+- **Import playlists from Spotify**: Go to **Settings > Spotify Link & Import** (or tap **Import from Spotify** in your Playlists tab) to connect Spotify and transfer your playlists.
+- **Refresh any page**: Pull down on Home, Explore, Library, albums, playlists, or artist pages at any time to refresh content.
+
+## Disclaimer
+
+MusicNow is an independent open-source project built for personal use. It is not affiliated with, endorsed by, or sponsored by YouTube, Google, or Spotify.
+
+## License
+
+Released under the **GNU General Public License v3.0 (GPL-3.0)**.
