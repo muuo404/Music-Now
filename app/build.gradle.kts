@@ -8,7 +8,7 @@ plugins {
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
+        keystorePropsFile.readText(Charsets.UTF_8).removePrefix("\uFEFF").reader().use { load(it) }
     }
 }
 
@@ -40,7 +40,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (keystorePropsFile.exists()) {
+            if (keystorePropsFile.exists() && !providers.gradleProperty("ciUnsignedRelease").isPresent) {
                 signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(
