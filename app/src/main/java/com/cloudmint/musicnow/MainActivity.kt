@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import com.cloudmint.musicnow.data.BuildVersion
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.UpdateRepository
 import com.cloudmint.musicnow.player.PlayerManager
@@ -101,7 +102,7 @@ class MainActivity : ComponentActivity() {
                 coverAccent = coverAccent,
                 nowPlayingOpen = nowPlayingOpen
             ) {
-                MusicNowRoot(vm = vm, onViewRelease = ::viewRelease)
+                MusicNowRoot(vm = vm, installedVersion = BuildVersion.name(this@MainActivity) ?: "unknown", onViewRelease = ::viewRelease)
             }
         }
     }
@@ -125,7 +126,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MusicNowRoot(vm: AppViewModel, onViewRelease: (String) -> Unit) {
+private fun MusicNowRoot(vm: AppViewModel, installedVersion: String, onViewRelease: (String) -> Unit) {
     val ytm = LocalYtmTheme.current
     val prefs by LocalStore.appPrefs.collectAsState()
     val backStack by vm.backStack.collectAsState()
@@ -246,6 +247,10 @@ private fun MusicNowRoot(vm: AppViewModel, onViewRelease: (String) -> Unit) {
                     NavRoute.Settings -> SettingsScreen(
                         accountState = accountState,
                         spotifyState = spotifyState,
+                        manualUpdate = vm.manualUpdate.collectAsState().value,
+                        installedVersion = installedVersion,
+                        onCheckForUpdates = vm::checkForUpdates,
+                        onViewRelease = onViewRelease,
                         bottomPadding = bottomPadding,
                         onRegionChanged = { vm.refreshRegionContent() },
                         onSignInClick = { vm.openSignInSheet(true) },
