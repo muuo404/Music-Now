@@ -35,6 +35,6 @@ fun isValidRelease(release: GitHubRelease): Boolean {
     if (!release.tag.startsWith("v")) return false
     if (StableVersion.parse(release.tag.removePrefix("v")) == null) return false
     if (release.draft || release.prerelease) return false
-    if (release.pageUrl != "https://github.com/dennismutuku2005/music-now/releases/tag/${release.tag}") return false
+    if (release.pageUrl != "https://github.com/muuo404/Music-Now/releases/tag/${release.tag}") return false
     return release.assetName == "music-now-${release.tag}.apk"
 }

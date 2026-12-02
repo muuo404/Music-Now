@@ -8,7 +8,7 @@ import org.junit.Test
 
 class UpdatePromptSessionTest {
     private val release = GitHubRelease("v1.0.10",
-        "https://github.com/dennismutuku2005/music-now/releases/tag/v1.0.10",
+        "https://github.com/muuo404/Music-Now/releases/tag/v1.0.10",
         "music-now-v1.0.10.apk", false, false)
 
     @Test fun dismissedReleaseReturnsOnNextLaunchButNotDuringSameLaunch() {

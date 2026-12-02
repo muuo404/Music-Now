@@ -10,7 +10,7 @@ import org.junit.Test
 
 class ReleaseValidationTest {
     private fun release(tag: String = "v1.0.10") = GitHubRelease(
-        tag, "https://github.com/dennismutuku2005/music-now/releases/tag/$tag",
+        tag, "https://github.com/muuo404/Music-Now/releases/tag/$tag",
         "music-now-$tag.apk", false, false
     )
 
@@ -30,7 +30,7 @@ class ReleaseValidationTest {
         assertNull(validatedNewerRelease(candidate.copy(draft = true), "1.0.9"))
         assertNull(validatedNewerRelease(candidate.copy(prerelease = true), "1.0.9"))
         assertNull(validatedNewerRelease(candidate.copy(tag = "v1.0.10-beta"), "1.0.9"))
-        assertNull(validatedNewerRelease(candidate.copy(pageUrl = "http://github.com/dennismutuku2005/music-now/releases/tag/v1.0.10"), "1.0.9"))
+        assertNull(validatedNewerRelease(candidate.copy(pageUrl = "http://github.com/muuo404/Music-Now/releases/tag/v1.0.10"), "1.0.9"))
         assertNull(validatedNewerRelease(candidate.copy(pageUrl = "https://evil.example/releases/tag/v1.0.10"), "1.0.9"))
         assertNull(validatedNewerRelease(candidate.copy(assetName = "music-now-v1.0.10-unsigned.apk"), "1.0.9"))
         assertNull(validatedNewerRelease(candidate, "not-a-version"))

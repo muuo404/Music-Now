@@ -94,7 +94,7 @@ class UpdateRepository(
             return UpdateRepository(BuildVersion.name(context), cache, fetch = {
                 withContext(Dispatchers.IO) {
                     val request = Request.Builder()
-                        .url("https://api.github.com/repos/dennismutuku2005/music-now/releases/latest")
+                        .url("https://api.github.com/repos/muuo404/Music-Now/releases/latest")
                         .header("User-Agent", "MusicNow-Android")
                         .header("Accept", "application/vnd.github+json").build()
                     client.newCall(request).execute().use { response ->

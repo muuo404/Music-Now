@@ -30,6 +30,12 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Require the release repository for tags
+        if: github.event_name == 'push'
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: test "$REPOSITORY" = 'muuo404/Music-Now' || { echo 'Tag builds must run in muuo404/Music-Now'; exit 1; }
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
