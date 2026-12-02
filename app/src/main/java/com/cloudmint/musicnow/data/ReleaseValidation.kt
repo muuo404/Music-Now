@@ -26,10 +26,15 @@ data class GitHubRelease(
 
 fun validatedNewerRelease(release: GitHubRelease, installedVersion: String?): GitHubRelease? {
     val current = StableVersion.parse(installedVersion) ?: return null
-    if (!release.tag.startsWith("v")) return null
+    if (!isValidRelease(release)) return null
     val available = StableVersion.parse(release.tag.removePrefix("v")) ?: return null
-    if (release.draft || release.prerelease || available <= current) return null
-    if (release.pageUrl != "https://github.com/dennismutuku2005/music-now/releases/tag/${release.tag}") return null
-    if (release.assetName != "music-now-${release.tag}.apk") return null
-    return release
+    return release.takeIf { available > current }
+}
+
+fun isValidRelease(release: GitHubRelease): Boolean {
+    if (!release.tag.startsWith("v")) return false
+    if (StableVersion.parse(release.tag.removePrefix("v")) == null) return false
+    if (release.draft || release.prerelease) return false
+    if (release.pageUrl != "https://github.com/dennismutuku2005/music-now/releases/tag/${release.tag}") return false
+    return release.assetName == "music-now-${release.tag}.apk"
 }
