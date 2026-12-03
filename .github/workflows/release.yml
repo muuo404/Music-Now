@@ -76,7 +76,8 @@ jobs:
             gh release download "$PREVIOUS_TAG" --repo '${{ github.repository }}' --pattern "music-now-${PREVIOUS_TAG}.apk" --dir "$RUNNER_TEMP/previous-release"
             PREVIOUS_APK="$RUNNER_TEMP/previous-release/music-now-${PREVIOUS_TAG}.apk"
             test -f "$PREVIOUS_APK" || { echo 'Previous signed APK unavailable'; exit 1; }
-            PREVIOUS_CERT=$("${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "$PREVIOUS_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            PREVIOUS_CERT_OUTPUT=$("${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "$PREVIOUS_APK" 2>&1)
+            PREVIOUS_CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$PREVIOUS_CERT_OUTPUT")
             test "${PREVIOUS_CERT,,}" = '00cff7c776170893e52a98cfd24c8094421f945134654ebaec204e477e064456' || { echo 'Previous release signer differs'; exit 1; }
             PREVIOUS_BADGING=$("${BUILD_TOOLS_DIR}/aapt" dump badging "$PREVIOUS_APK")
             PREVIOUS_NAME=$(sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" <<< "$PREVIOUS_BADGING")
@@ -111,7 +112,13 @@ jobs:
             --key-pass "env:KEY_PASSWORD" \
             --out "release-assets/music-now-${VERSION_NAME}.apk" \
             "$RUNNER_TEMP/aligned.apk"
-          CERT=$("${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "release-assets/music-now-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          CERT_OUTPUT=$("${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "release-assets/music-now-${VERSION_NAME}.apk" 2>&1)
+          CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$CERT_OUTPUT")
+          if [[ -z "$CERT" ]]; then
+            echo 'Unable to extract APK signer fingerprint; apksigner output follows:'
+            printf '%s\n' "$CERT_OUTPUT"
+            exit 1
+          fi
           if [[ "${CERT,,}" != '00cff7c776170893e52a98cfd24c8094421f945134654ebaec204e477e064456' ]]; then
             echo "Unexpected APK signer (SHA-256: ${CERT:-missing})"
             exit 1
