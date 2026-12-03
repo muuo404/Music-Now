@@ -112,7 +112,10 @@ jobs:
             --out "release-assets/music-now-${VERSION_NAME}.apk" \
             "$RUNNER_TEMP/aligned.apk"
           CERT=$("${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "release-assets/music-now-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          test "${CERT,,}" = '00cff7c776170893e52a98cfd24c8094421f945134654ebaec204e477e064456' || { echo 'Unexpected APK signer'; exit 1; }
+          if [[ "${CERT,,}" != '00cff7c776170893e52a98cfd24c8094421f945134654ebaec204e477e064456' ]]; then
+            echo "Unexpected APK signer (SHA-256: ${CERT:-missing})"
+            exit 1
+          fi
           (cd release-assets && sha256sum "music-now-${VERSION_NAME}.apk" > "music-now-${VERSION_NAME}.apk.sha256")
           rm -f "$RUNNER_TEMP/musicnow-signing.jks" "$RUNNER_TEMP/aligned.apk"
 
