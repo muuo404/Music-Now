@@ -1,6 +1,10 @@
 package com.cloudmint.musicnow
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -34,6 +38,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,8 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import com.cloudmint.musicnow.data.BuildVersion
 import com.cloudmint.musicnow.data.LocalStore
+import com.cloudmint.musicnow.data.UpdateRepository
 import com.cloudmint.musicnow.player.PlayerManager
 import com.cloudmint.musicnow.theme.LocalYtmTheme
 import com.cloudmint.musicnow.theme.MusicNowTheme
@@ -71,15 +79,22 @@ import com.cloudmint.musicnow.ui.screens.SettingsScreen
 
 class MainActivity : ComponentActivity() {
 
+    private val updates by lazy { UpdateRepository.create(applicationContext) }
+    private val vm by lazy { ViewModelProvider(this)[AppViewModel::class.java] }
+
+    private fun isLauncherIntent(intent: Intent?): Boolean =
+        intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         PlayerManager.connectMediaService(applicationContext)
+        vm.attachUpdates(updates)
+        if (savedInstanceState == null && isLauncherIntent(intent)) vm.onLauncherEntry()
 
         setContent {
             val prefs by LocalStore.appPrefs.collectAsState()
             val coverAccent by PlayerManager.dominantColor.collectAsState()
-            val vm: AppViewModel = viewModel()
             val nowPlayingOpen by vm.nowPlayingOpen.collectAsState()
 
             MusicNowTheme(
@@ -87,14 +102,31 @@ class MainActivity : ComponentActivity() {
                 coverAccent = coverAccent,
                 nowPlayingOpen = nowPlayingOpen
             ) {
-                MusicNowRoot(vm = vm)
+                MusicNowRoot(vm = vm, installedVersion = BuildVersion.name(this@MainActivity) ?: "unknown", onViewRelease = ::viewRelease)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isLauncherIntent(intent)) vm.onLauncherEntry()
+    }
+
+    private fun viewRelease(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            vm.dismissUpdate()
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No browser available to view this release", Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "Cannot open the release page", Toast.LENGTH_LONG).show()
         }
     }
 }
 
 @Composable
-private fun MusicNowRoot(vm: AppViewModel) {
+private fun MusicNowRoot(vm: AppViewModel, installedVersion: String, onViewRelease: (String) -> Unit) {
     val ytm = LocalYtmTheme.current
     val prefs by LocalStore.appPrefs.collectAsState()
     val backStack by vm.backStack.collectAsState()
@@ -108,6 +140,7 @@ private fun MusicNowRoot(vm: AppViewModel) {
     val detailState by vm.detailState.collectAsState()
     val accountState by vm.accountState.collectAsState()
     val spotifyState by vm.spotifyState.collectAsState()
+    val availableUpdate by vm.availableUpdate.collectAsState()
 
     val currentTrack by PlayerManager.currentTrack.collectAsState()
     val isPlaying by PlayerManager.isPlaying.collectAsState()
@@ -214,6 +247,10 @@ private fun MusicNowRoot(vm: AppViewModel) {
                     NavRoute.Settings -> SettingsScreen(
                         accountState = accountState,
                         spotifyState = spotifyState,
+                        manualUpdate = vm.manualUpdate.collectAsState().value,
+                        installedVersion = installedVersion,
+                        onCheckForUpdates = vm::checkForUpdates,
+                        onViewRelease = onViewRelease,
                         bottomPadding = bottomPadding,
                         onRegionChanged = { vm.refreshRegionContent() },
                         onSignInClick = { vm.openSignInSheet(true) },
@@ -379,6 +416,16 @@ private fun MusicNowRoot(vm: AppViewModel) {
             SpotifySignInSheet(
                 onSpDcCaptured = { spDc -> vm.completeSpotifySignIn(spDc) },
                 onDismiss = { vm.openSpotifySignIn(false) }
+            )
+        }
+
+        availableUpdate?.let { release ->
+            AlertDialog(
+                onDismissRequest = vm::dismissUpdate,
+                title = { Text("Update available") },
+                text = { Text("MusicNow ${release.tag.removePrefix("v")} is available. View the release on GitHub to download it.") },
+                confirmButton = { TextButton(onClick = { onViewRelease(release.pageUrl) }) { Text("View release") } },
+                dismissButton = { TextButton(onClick = vm::dismissUpdate) { Text("Later") } }
             )
         }
     }

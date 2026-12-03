@@ -8,7 +8,7 @@ plugins {
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
+        keystorePropsFile.readText(Charsets.UTF_8).removePrefix("\uFEFF").reader().use { load(it) }
     }
 }
 
@@ -20,8 +20,8 @@ android {
         applicationId = "com.cloudmint.musicnow"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -40,7 +40,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (keystorePropsFile.exists()) {
+            if (keystorePropsFile.exists() && !providers.gradleProperty("ciUnsignedRelease").isPresent) {
                 signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(

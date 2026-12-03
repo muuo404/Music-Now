@@ -4,7 +4,10 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cloudmint.musicnow.data.GoogleSession
+import com.cloudmint.musicnow.data.GitHubRelease
 import com.cloudmint.musicnow.data.LocalStore
+import com.cloudmint.musicnow.data.UpdateCheck
+import com.cloudmint.musicnow.data.UpdateRepository
 import com.cloudmint.musicnow.data.SpotifyPlaylistEntry
 import com.cloudmint.musicnow.data.SpotifyRepository
 import com.cloudmint.musicnow.data.SpotifySession
@@ -105,7 +108,56 @@ data class SpotifyUiState(
     val error: String? = null
 )
 
+sealed interface ManualUpdateState {
+    data object Idle : ManualUpdateState
+    data object Checking : ManualUpdateState
+    data class Newer(val release: GitHubRelease) : ManualUpdateState
+    data object Current : ManualUpdateState
+    data object Failed : ManualUpdateState
+}
+
 class AppViewModel : ViewModel() {
+
+    private var updateRepository: UpdateRepository? = null
+    private val updatePrompt = UpdatePromptSession()
+    private val _availableUpdate = MutableStateFlow<GitHubRelease?>(null)
+    val availableUpdate: StateFlow<GitHubRelease?> = _availableUpdate.asStateFlow()
+    private val _manualUpdate = MutableStateFlow<ManualUpdateState>(ManualUpdateState.Idle)
+    val manualUpdate: StateFlow<ManualUpdateState> = _manualUpdate.asStateFlow()
+
+    fun attachUpdates(repository: UpdateRepository) {
+        updateRepository = repository
+    }
+
+    fun onLauncherEntry() {
+        val repository = updateRepository ?: return
+        val launch = updatePrompt.launch(repository.cachedNewer())
+        _availableUpdate.value = updatePrompt.release
+        viewModelScope.launch {
+            val result = repository.check()
+            if (result != UpdateCheck.Failed) {
+                _availableUpdate.value = updatePrompt.resolveIfCurrent(launch, (result as? UpdateCheck.Newer)?.release)
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        updatePrompt.dismiss()
+        _availableUpdate.value = null
+    }
+
+    fun checkForUpdates() {
+        val repository = updateRepository ?: return
+        if (_manualUpdate.value == ManualUpdateState.Checking) return
+        _manualUpdate.value = ManualUpdateState.Checking
+        viewModelScope.launch {
+            _manualUpdate.value = when (val result = repository.check(manual = true)) {
+                is UpdateCheck.Newer -> ManualUpdateState.Newer(result.release)
+                UpdateCheck.Current -> ManualUpdateState.Current
+                UpdateCheck.Failed -> ManualUpdateState.Failed
+            }
+        }
+    }
 
     private val _backStack = MutableStateFlow<List<NavRoute>>(listOf(NavRoute.Home))
     val backStack: StateFlow<List<NavRoute>> = _backStack.asStateFlow()

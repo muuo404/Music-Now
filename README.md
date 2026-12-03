@@ -3,8 +3,8 @@
   <h1>MusicNow</h1>
   <p><strong>A fast, customizable YouTube Music player for Android</strong></p>
   <p>
-    <a href="https://github.com/dennismutuku2005/music-now/releases">
-      <img src="https://img.shields.io/github/v/release/dennismutuku2005/music-now?label=Download&color=FF3048" alt="Latest Release" />
+    <a href="https://github.com/muuo404/Music-Now/releases">
+      <img src="https://img.shields.io/github/v/release/muuo404/Music-Now?label=Download&color=FF3048" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Android%207.0%2B-3DDC84" alt="Android 7.0+" />
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License GPL-3.0" />
@@ -30,10 +30,17 @@
 
 ## Download & Install
 
-1. Open the [Releases](https://github.com/dennismutuku2005/music-now/releases) page on your phone and download the latest `.apk` file.
+1. Open the [Releases](https://github.com/muuo404/Music-Now/releases) page on your phone and download the latest `.apk` file.
 2. Tap the downloaded file to start installation (requires **Android 7.0** or newer).
 3. If Android asks for permission to install apps from your browser or file manager, allow it and finish installing.
 4. Open **MusicNow** and start listening right away—signing in is optional.
+
+## Release checklist
+
+1. Keep the original release keystore backed up privately. Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` as GitHub Actions secrets; never commit the key or passwords. Confirm its SHA-256 signer fingerprint is `00:CF:F7:C7:76:17:08:93:E5:2A:98:CF:D2:4C:80:94:42:1F:94:51:34:65:4E:BA:EC:20:4E:47:7E:06:44:56`.
+2. Increase both `versionName` (stable `MAJOR.MINOR.PATCH`) and `versionCode` in `app/build.gradle.kts`. Run `./gradlew testDebugUnitTest --no-daemon`; test an in-place upgrade from the existing signed APK on a device.
+3. Run this workflow in `muuo404/Music-Now` (the current local `origin` points elsewhere). Before the first new tag, establish the verified `v1.0.1` baseline there using the previously distributed APK (package `com.cloudmint.musicnow`, `versionCode` 2, signer above), named `music-now-v1.0.1.apk`. After that, push a matching newer `vMAJOR.MINOR.PATCH` tag. CI fails closed if it cannot verify the previous release or the signer. Manual workflow runs produce only an unsigned CI artifact, not a GitHub Release.
+4. Check the published APK and `.apk.sha256` digest, and verify the downloaded APK with `apksigner verify --verbose --print-certs`. A signer mismatch cannot be installed as an in-place upgrade: stop rollout and document an uninstall/reinstall migration instead. GitHub distribution does not imply Play Protect certification.
 
 ## Quick Tips
 

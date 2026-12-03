@@ -81,6 +81,7 @@ import com.cloudmint.musicnow.theme.ThemeMode
 import com.cloudmint.musicnow.theme.ThemePresets
 import com.cloudmint.musicnow.theme.YtmThemePreset
 import com.cloudmint.musicnow.ui.AccountUiState
+import com.cloudmint.musicnow.ui.ManualUpdateState
 import com.cloudmint.musicnow.ui.SpotifyUiState
 import com.cloudmint.musicnow.ui.components.AccountAvatar
 import com.cloudmint.musicnow.ui.components.ActionPill
@@ -121,6 +122,10 @@ private val countryOptions = listOf(
 fun SettingsScreen(
     accountState: AccountUiState,
     spotifyState: SpotifyUiState,
+    manualUpdate: ManualUpdateState,
+    installedVersion: String,
+    onCheckForUpdates: () -> Unit,
+    onViewRelease: (String) -> Unit,
     bottomPadding: PaddingValues,
     onRegionChanged: () -> Unit,
     onSignInClick: () -> Unit,
@@ -909,6 +914,33 @@ fun SettingsScreen(
                             ctx.imageLoader.memoryCache?.clear()
                             cacheClearedMsg = "Cache cleared"
                         }
+                    )
+                }
+                SettingsDivider()
+                Text("MusicNow $installedVersion", style = MaterialTheme.typography.titleMedium, color = ytm.text)
+                Text(
+                    text = when (manualUpdate) {
+                        ManualUpdateState.Idle -> "Check GitHub for a newer release"
+                        ManualUpdateState.Checking -> "Checking GitHub releases..."
+                        is ManualUpdateState.Newer -> "Version ${manualUpdate.release.tag.removePrefix("v")} is available"
+                        ManualUpdateState.Current -> "You're up to date"
+                        ManualUpdateState.Failed -> "Couldn't check right now. Try again later."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ytm.textDim
+                )
+                Spacer(Modifier.height(8.dp))
+                ActionPill(
+                    label = "Check for updates",
+                    icon = Icons.Rounded.Refresh,
+                    onClick = { if (manualUpdate != ManualUpdateState.Checking) onCheckForUpdates() }
+                )
+                if (manualUpdate is ManualUpdateState.Newer) {
+                    Spacer(Modifier.height(8.dp))
+                    ActionPill(
+                        label = "View release",
+                        icon = Icons.Rounded.Verified,
+                        onClick = { onViewRelease(manualUpdate.release.pageUrl) }
                     )
                 }
                 SettingsDivider()
