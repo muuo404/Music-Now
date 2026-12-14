@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "rewrites": [
+    { "source": "/v1/crash-reports", "destination": "/api" },
+    { "source": "/healthz", "destination": "/api" },
+    { "source": "/readyz", "destination": "/api" }
+  ]
+}
