@@ -116,4 +116,5 @@ class UpdateRepository(
 
 internal object BuildVersion {
     fun name(context: Context): String? = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    fun code(context: Context): Int = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
 }

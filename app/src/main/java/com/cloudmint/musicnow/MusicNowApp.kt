@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.cloudmint.musicnow.crash.CrashReporter
 import com.cloudmint.musicnow.data.DownloadManager
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.SpotifyRepository
@@ -15,6 +16,7 @@ class MusicNowApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.init(this)
         YtmApi.init(this)
         LocalStore.init(this)
         DownloadManager.init(this)
