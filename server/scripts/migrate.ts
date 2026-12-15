@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 
-const connectionString = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL;
-if (!connectionString) throw new Error('Set DATABASE_URL (or MIGRATION_DATABASE_URL) privately for a direct Neon connection');
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) throw new Error('Set DATABASE_URL privately for a Neon connection');
 const url = new URL(connectionString);
 if (url.protocol !== 'postgresql:' && url.protocol !== 'postgres:') throw new Error('Expected PostgreSQL URL');
 if (url.hostname.includes('-pooler.')) console.warn('Warning: pooler connection; direct host preferred for DDL');
