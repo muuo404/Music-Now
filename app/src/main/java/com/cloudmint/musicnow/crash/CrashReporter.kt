@@ -81,7 +81,7 @@ object CrashReporter {
     private fun captureJavaCrash(throwable: Throwable) {
         if (isOptedOut(appRef)) return
         val reportId = UUID.randomUUID().toString()
-        val occurredAt = java.time.Instant.now().toString()
+        val occurredAt = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString()
         val appVersion = com.cloudmint.musicnow.data.BuildVersion.name(appRef) ?: "1.0.0"
         val versionCode = com.cloudmint.musicnow.data.BuildVersion.code(appRef)
         val androidApi = Build.VERSION.SDK_INT
@@ -108,13 +108,6 @@ object CrashReporter {
         val lines = mutableListOf<String>()
         var curr: Throwable? = throwable
         while (curr != null && lines.size < 40) {
-            val cls = curr.javaClass.name
-            val msg = curr.message?.take(80)
-            if (lines.isEmpty()) {
-                lines.add("$cls${if (!msg.isNullOrBlank()) ": $msg" else ""}")
-            } else {
-                lines.add("Caused by: $cls${if (!msg.isNullOrBlank()) ": $msg" else ""}")
-            }
             for (el in curr.stackTrace) {
                 if (lines.size >= 40) break
                 val frameStr = "${el.className}.${el.methodName}(${el.fileName ?: "Unknown"}:${el.lineNumber})"
@@ -125,7 +118,10 @@ object CrashReporter {
             curr = curr.cause
         }
         val joined = lines.joinToString("\n")
-        return if (joined.length <= 8192) joined else joined.take(8192)
+        if (joined.length <= 8192) return joined
+        val truncated = joined.take(8192)
+        val lastNewline = truncated.lastIndexOf('\n')
+        return if (lastNewline > 0) truncated.substring(0, lastNewline) else truncated
     }
 
     private fun saveReport(context: Context, reportId: String, content: String) {
