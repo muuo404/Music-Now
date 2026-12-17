@@ -5,6 +5,9 @@ import com.cloudmint.musicnow.data.NetworkTier
 import com.cloudmint.musicnow.data.SPOTIFY_FALLBACK_SECRET
 import com.cloudmint.musicnow.data.SpotifySource
 import com.cloudmint.musicnow.data.StreamResolver
+import com.cloudmint.musicnow.data.ResolvedStream
+import com.cloudmint.musicnow.data.DownloadFormat
+import com.cloudmint.musicnow.data.downloadableVideoUrl
 import com.cloudmint.musicnow.data.applySetCookieHeaders
 import com.cloudmint.musicnow.data.computeSapisidHashHeader
 import com.cloudmint.musicnow.data.computeSpotifyTotp
@@ -29,6 +32,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicNowUnitTests {
+
+    @Test
+    fun downloadVideo_requiresProgressiveMp4_notHlsFallback() {
+        val base = ResolvedStream("id", "https://host/audio", videoUrl = "https://host/master.m3u8",
+            userAgent = "test", isHls = false, durationMs = 0, loudnessDb = null, codecLabel = "AAC", bitrateKbps = 128)
+        assertNull(downloadableVideoUrl(base))
+        assertNull(downloadableVideoUrl(base.copy(videoHeight = 720)))
+        assertEquals("https://host/video", downloadableVideoUrl(base.copy(videoUrl = "https://host/video", videoHeight = 720)))
+        assertEquals("Video with audio", DownloadFormat.VIDEO_WITH_AUDIO.label)
+    }
 
     @Test
     fun thumb_sized_preserves_square_crop_and_updates_dimensions() {

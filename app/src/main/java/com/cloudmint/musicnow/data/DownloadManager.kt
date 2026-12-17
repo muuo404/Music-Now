@@ -12,6 +12,7 @@ import com.cloudmint.musicnow.model.Track
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,10 +21,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import okhttp3.Call
+import kotlin.coroutines.coroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,6 +40,27 @@ data class DownloadedTrack(
     val codecLabel: String,
     val bitrateKbps: Int,
     val downloadedAtMs: Long,
+    val videoPath: String? = null,
+    val videoSizeBytes: Long = 0L,
+)
+
+enum class DownloadFormat(val label: String) {
+    AUDIO_ONLY("Audio only"), VIDEO_WITH_AUDIO("Video with audio")
+}
+
+internal fun downloadableVideoUrl(stream: ResolvedStream): String? =
+    stream.videoUrl?.takeIf { stream.videoHeight > 0 && it.startsWith("https://") && !it.contains(".m3u8", true) }
+
+enum class DownloadPhase(val label: String) {
+    QUEUED("Queued"), RESOLVING("Resolving streams"), AUDIO("Downloading audio"),
+    VIDEO("Downloading video")
+}
+
+data class DownloadStatus(
+    val track: Track,
+    val format: DownloadFormat,
+    val phase: DownloadPhase,
+    val progress: Float? = null,
 )
 
 fun formatByteSize(bytes: Long): String {
@@ -64,6 +89,7 @@ object DownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val concurrency = Semaphore(2)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
 
     private lateinit var prefs: SharedPreferences
     private lateinit var downloadsDir: File
@@ -77,6 +103,9 @@ object DownloadManager {
 
     private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
+
+    private val _downloadStates = MutableStateFlow<Map<String, DownloadStatus>>(emptyMap())
+    val downloadStates: StateFlow<Map<String, DownloadStatus>> = _downloadStates.asStateFlow()
 
     private val _downloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     val downloadErrors: StateFlow<Map<String, String>> = _downloadErrors.asStateFlow()
@@ -94,12 +123,23 @@ object DownloadManager {
 
     fun isDownloaded(trackId: String): Boolean = trackId in _downloadedIds.value
 
+    fun isDownloaded(trackId: String, format: DownloadFormat): Boolean {
+        val entry = getDownloaded(trackId) ?: return false
+        return format == DownloadFormat.AUDIO_ONLY || entry.videoPath != null
+    }
+
     fun getDownloaded(trackId: String): DownloadedTrack? {
         val entry = _downloads.value.firstOrNull { it.track.id == trackId } ?: return null
         val f = File(entry.filePath)
         if (!f.exists() || f.length() <= 0L) {
             removeDownload(trackId)
             return null
+        }
+        if (entry.videoPath != null && File(entry.videoPath).let { !it.exists() || it.length() <= 0L }) {
+            synchronized(stateLock) {
+                persistListLocked(_downloads.value.map { if (it.track.id == trackId) it.copy(videoPath = null, videoSizeBytes = 0) else it })
+            }
+            return entry.copy(videoPath = null, videoSizeBytes = 0)
         }
         return entry
     }
@@ -109,7 +149,9 @@ object DownloadManager {
         return Uri.fromFile(File(entry.filePath))
     }
 
-    fun totalSizeBytes(): Long = _downloads.value.sumOf { it.sizeBytes }
+    fun localVideoUriFor(trackId: String): Uri? = getDownloaded(trackId)?.videoPath?.let { Uri.fromFile(File(it)) }
+
+    fun totalSizeBytes(): Long = _downloads.value.sumOf { it.sizeBytes + it.videoSizeBytes }
 
     fun clearError(trackId: String) {
         synchronized(stateLock) {
@@ -119,42 +161,41 @@ object DownloadManager {
         }
     }
 
-    fun downloadTrack(track: Track) {
-        if (!::downloadsDir.isInitialized) return
-        if (isDownloaded(track.id) || activeJobs.containsKey(track.id)) return
-
-        clearError(track.id)
-        setProgress(track.id, 0f)
-
-        val job = scope.launch {
+    fun downloadTrack(track: Track, format: DownloadFormat = DownloadFormat.AUDIO_ONLY): Boolean {
+        if (!::downloadsDir.isInitialized) return false
+        synchronized(stateLock) {
+            if (isDownloaded(track.id, format) || activeJobs.containsKey(track.id)) return false
+            clearError(track.id)
+            setStatus(DownloadStatus(track, format, DownloadPhase.QUEUED))
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 concurrency.withPermit {
-                    performDownload(track)
+                    performDownload(track, format)
                 }
             } catch (e: Exception) {
-                if (e !is kotlinx.coroutines.CancellationException) {
+                if (e !is CancellationException && activeJobs[track.id] == coroutineContext[Job]) {
                     setError(track.id, e.message ?: "Download failed")
                 }
             } finally {
-                activeJobs.remove(track.id)
-                clearProgress(track.id)
+                if (activeJobs.remove(track.id, coroutineContext[Job])) clearStatus(track.id)
             }
+            }
+            activeJobs[track.id] = job
+            job.start()
+            return true
         }
-        activeJobs[track.id] = job
     }
 
-    fun downloadTracks(tracks: List<Track>) {
-        tracks.forEach { t ->
-            if (!isDownloaded(t.id) && !activeJobs.containsKey(t.id)) {
-                downloadTrack(t)
-            }
-        }
-    }
+    fun downloadTracks(tracks: List<Track>, format: DownloadFormat = DownloadFormat.AUDIO_ONLY): Int =
+        tracks.distinctBy { it.id }.count { downloadTrack(it, format) }
 
     fun cancelDownload(trackId: String) {
         activeJobs.remove(trackId)?.cancel()
-        clearProgress(trackId)
-        File(downloadsDir, "$trackId.part").delete()
+        activeCalls.remove(trackId)?.cancel()
+        clearStatus(trackId)
+        if (::downloadsDir.isInitialized) {
+            listOf("$trackId.part", "$trackId.audio.part", "$trackId.video.part").forEach { File(downloadsDir, it).delete() }
+        }
     }
 
     fun removeDownload(trackId: String) {
@@ -163,6 +204,7 @@ object DownloadManager {
             val removed = _downloads.value.firstOrNull { it.track.id == trackId }
             if (removed != null) {
                 runCatching { File(removed.filePath).delete() }
+                removed.videoPath?.let { runCatching { File(it).delete() } }
             }
             val next = _downloads.value.filterNot { it.track.id == trackId }
             persistListLocked(next)
@@ -215,89 +257,124 @@ object DownloadManager {
         }
     }
 
-    private suspend fun performDownload(track: Track) {
+    private suspend fun performDownload(track: Track, format: DownloadFormat) {
+        updateStatus(track.id, DownloadPhase.RESOLVING)
         val stream = StreamResolver.resolveForDownload(track.id, LocalStore.appPrefs.value.audioQuality)
             ?: error("No downloadable audio stream found")
+        coroutineContext.ensureActive()
+
+        val videoUrl = if (format == DownloadFormat.VIDEO_WITH_AUDIO) {
+            downloadableVideoUrl(stream)
+                ?: error("No downloadable MP4 video stream found")
+        } else null
 
         val ext = if (stream.codecLabel.contains("Opus", ignoreCase = true)) "webm" else "m4a"
-        val partFile = File(downloadsDir, "${track.id}.part")
+        val existing = getDownloaded(track.id)
+        val partFile = File(downloadsDir, "${track.id}.audio.part")
         val finalFile = File(downloadsDir, "${track.id}.$ext")
-        partFile.delete()
-
-        val req = Request.Builder()
-            .url(stream.url)
-            .header("User-Agent", stream.userAgent)
-            .build()
-
-        YtmApi.httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                error("HTTP ${resp.code} downloading audio")
+        val videoPart = File(downloadsDir, "${track.id}.video.part")
+        val videoFile = File(downloadsDir, "${track.id}.video.mp4")
+        try {
+            val audio = existing ?: run {
+                transfer(track.id, stream.url, stream.userAgent, partFile, DownloadPhase.AUDIO, if (videoUrl == null) 1f else 0.5f, 0f)
+                coroutineContext.ensureActive()
+                if (!partFile.renameTo(finalFile)) error("Could not save audio download")
+                DownloadedTrack(track, finalFile.absolutePath, ext, finalFile.length(), stream.codecLabel,
+                    stream.bitrateKbps, System.currentTimeMillis())
             }
-            val body = resp.body ?: error("Empty download body")
-            val total = body.contentLength()
-            var written = 0L
-            var lastReported = -1f
-
-            body.byteStream().use { input ->
-                FileOutputStream(partFile).use { output ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read == -1) break
-                        output.write(buf, 0, read)
-                        written += read
-                        if (total > 0L) {
-                            val frac = (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                            if (frac - lastReported >= 0.02f || frac >= 0.99f) {
-                                lastReported = frac
-                                setProgress(track.id, frac)
-                            }
-                        }
+            // Commit audio separately: a failed video upgrade must not discard a usable soundtrack.
+            coroutineContext.ensureActive()
+            synchronized(stateLock) {
+                if (activeJobs[track.id] == coroutineContext[Job])
+                    persistListLocked(listOf(audio) + _downloads.value.filterNot { it.track.id == track.id })
+            }
+            if (videoUrl != null) {
+                transfer(track.id, videoUrl, stream.userAgent, videoPart, DownloadPhase.VIDEO,
+                    if (existing == null) 0.5f else 1f, if (existing == null) 0.5f else 0f)
+                coroutineContext.ensureActive()
+                if (!videoPart.renameTo(videoFile)) error("Could not save video download")
+                synchronized(stateLock) {
+                    if (activeJobs[track.id] == coroutineContext[Job]) {
+                        persistListLocked(listOf(audio.copy(videoPath = videoFile.absolutePath, videoSizeBytes = videoFile.length())) +
+                            _downloads.value.filterNot { it.track.id == track.id })
                     }
-                    output.flush()
                 }
             }
-
-            if (written <= 0L) {
-                partFile.delete()
-                error("Downloaded file was empty")
+        } finally {
+            partFile.delete()
+            videoPart.delete()
+            synchronized(stateLock) {
+                val saved = _downloads.value.firstOrNull { it.track.id == track.id }
+                if (existing == null && saved?.filePath != finalFile.absolutePath) finalFile.delete()
+                if (saved?.videoPath != videoFile.absolutePath) videoFile.delete()
             }
         }
+    }
 
-        if (finalFile.exists()) finalFile.delete()
-        if (!partFile.renameTo(finalFile)) {
-            partFile.copyTo(finalFile, overwrite = true)
-            partFile.delete()
-        }
-
-        val record = DownloadedTrack(
-            track = track,
-            filePath = finalFile.absolutePath,
-            fileExtension = ext,
-            sizeBytes = finalFile.length(),
-            codecLabel = stream.codecLabel,
-            bitrateKbps = stream.bitrateKbps,
-            downloadedAtMs = System.currentTimeMillis(),
-        )
-        synchronized(stateLock) {
-            val next = listOf(record) + _downloads.value.filterNot { it.track.id == track.id }
-            persistListLocked(next)
+    private suspend fun transfer(trackId: String, url: String, agent: String, part: File,
+                                 phase: DownloadPhase, weight: Float, offset: Float) {
+        part.delete()
+        updateStatus(trackId, phase)
+        val req = Request.Builder().url(url).header("User-Agent", agent).build()
+        val call = YtmApi.httpClient.newCall(req)
+        activeCalls[trackId] = call
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${phase.label.lowercase()}")
+                if (phase == DownloadPhase.VIDEO && resp.header("Content-Type")?.contains("mpegurl", true) == true)
+                    error("Video stream is an HLS manifest, not an MP4 file")
+                val body = resp.body ?: error("Empty download body")
+                val total = body.contentLength()
+                var written = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(part).use { output ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buf)
+                            if (read == -1) break
+                            output.write(buf, 0, read)
+                            written += read
+                            updateProgress(trackId, phase, if (total > 0) offset + weight * written.toFloat() / total else null)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                if (written <= 0) error("Downloaded file was empty")
+            }
+        } finally {
+            activeCalls.remove(trackId, call)
         }
     }
 
-    private fun setProgress(trackId: String, progress: Float) {
+    private fun setStatus(status: DownloadStatus) {
         synchronized(stateLock) {
-            val next = _downloadProgress.value.toMutableMap()
-            next[trackId] = progress
-            _downloadProgress.value = next
+            _downloadStates.value = _downloadStates.value + (status.track.id to status)
         }
     }
 
-    private fun clearProgress(trackId: String) {
+    private fun updateStatus(trackId: String, phase: DownloadPhase) {
         synchronized(stateLock) {
-            val next = _downloadProgress.value.toMutableMap()
-            next.remove(trackId)
-            _downloadProgress.value = next
+            _downloadStates.value[trackId]?.let { setStatus(it.copy(phase = phase, progress = null)) }
+            _downloadProgress.value = _downloadProgress.value - trackId
+        }
+    }
+
+    private fun updateProgress(trackId: String, phase: DownloadPhase, progress: Float?) {
+        synchronized(stateLock) {
+            val previous = _downloadStates.value[trackId]
+            if (previous?.phase == phase && progress != null && previous.progress != null &&
+                progress < 1f && progress - previous.progress < 0.01f) return
+            _downloadStates.value[trackId]?.let { setStatus(it.copy(phase = phase, progress = progress)) }
+            _downloadProgress.value = if (progress == null) _downloadProgress.value - trackId
+                else _downloadProgress.value + (trackId to progress.coerceIn(0f, 1f))
+        }
+    }
+
+    private fun clearStatus(trackId: String) {
+        synchronized(stateLock) {
+            _downloadStates.value = _downloadStates.value - trackId
+            _downloadProgress.value = _downloadProgress.value - trackId
         }
     }
 
@@ -318,6 +395,8 @@ object DownloadManager {
             val filePath = o.optString("filePath").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val f = File(filePath)
             if (!f.exists() || f.length() <= 0L) return@mapNotNull null
+            val videoFile = o.optString("videoPath").takeIf { it.isNotBlank() }?.let(::File)
+                ?.takeIf { it.exists() && it.length() > 0L }
             DownloadedTrack(
                 track = track,
                 filePath = filePath,
@@ -326,6 +405,8 @@ object DownloadManager {
                 codecLabel = o.optString("codecLabel", "AAC"),
                 bitrateKbps = o.optInt("bitrateKbps", 128),
                 downloadedAtMs = o.optLong("downloadedAtMs", 0L),
+                videoPath = videoFile?.absolutePath,
+                videoSizeBytes = videoFile?.length() ?: 0L,
             )
         }
         _downloads.value = loaded
@@ -346,6 +427,7 @@ object DownloadManager {
                     put("codecLabel", d.codecLabel)
                     put("bitrateKbps", d.bitrateKbps)
                     put("downloadedAtMs", d.downloadedAtMs)
+                    d.videoPath?.let { put("videoPath", it) }
                 },
             )
         }

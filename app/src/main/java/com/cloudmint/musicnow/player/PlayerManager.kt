@@ -282,7 +282,7 @@ object PlayerManager {
                     playResolvedStream(track, hlsStream, playImmediately = true)
                     return
                 }
-                if (!triedHlsFallbackForCurrent) {
+                if (!triedHlsFallbackForCurrent && stream?.codecLabel?.startsWith("Offline ") != true) {
                     triedHlsFallbackForCurrent = true
                     StreamResolver.invalidate(track.id)
                     resolveAndPlay(track, playImmediately = true, forceRefresh = true)
@@ -560,6 +560,18 @@ object PlayerManager {
         val track = _currentTrack.value ?: return
         val stream = currentResolvedStream
 
+        val localVideo = DownloadManager.localVideoUriFor(track.id)
+        if (enabled && localVideo != null && (stream == null || stream.videoUrl.isNullOrBlank())) {
+            val resumePos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+            val wasPlaying = _isPlaying.value || exoPlayer?.playWhenReady == true
+            offlineStream(track)?.let {
+                currentResolvedStream = it
+                _hasVideo.value = true
+                playResolvedStream(track, it, wasPlaying, resumePos)
+                return
+            }
+        }
+
         // Fast zero-delay track toggle when merged video+audio or HLS source is already loaded
         if (currentHasVideoTrackInPlayer && stream != null && !stream.videoUrl.isNullOrBlank()) {
             trackSelector?.let { sel ->
@@ -604,6 +616,7 @@ object PlayerManager {
 
     fun reapplyCurrentQuality() {
         val track = _currentTrack.value ?: return
+        if (offlineStream(track) != null) return
         val resumePos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
         val wasPlaying = _isPlaying.value || exoPlayer?.playWhenReady == true
         resolveJob?.cancel()
@@ -657,23 +670,11 @@ object PlayerManager {
     private fun resolveAndPlay(track: Track, playImmediately: Boolean, forceRefresh: Boolean) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
-            if (!forceRefresh && !_preferredVideoMode.value) {
-                val downloaded = DownloadManager.getDownloaded(track.id)
-                val localUri = DownloadManager.localUriFor(track.id)
-                if (downloaded != null && localUri != null) {
-                    val offlineStream = ResolvedStream(
-                        videoId = track.id,
-                        url = localUri.toString(),
-                        fallbackHlsUrl = null,
-                        userAgent = StreamResolver.VISIONOS_UA,
-                        isHls = false,
-                        durationMs = (track.durationSec ?: 0) * 1000L,
-                        loudnessDb = null,
-                        codecLabel = "Offline ${downloaded.codecLabel}",
-                        bitrateKbps = downloaded.bitrateKbps,
-                    )
+            if (!forceRefresh) {
+                val offlineStream = offlineStream(track)
+                if (offlineStream != null && (!_preferredVideoMode.value || offlineStream.videoUrl != null)) {
                     currentResolvedStream = offlineStream
-                    _hasVideo.value = true // Online video can be fetched on demand when switching to Video tab
+                    _hasVideo.value = offlineStream.videoUrl != null || track.isVideo || track.isMusicVideo
                     updateStreamInfoBadge(offlineStream)
                     playResolvedStream(track, offlineStream, playImmediately)
                     prefetchNext()
@@ -690,23 +691,11 @@ object PlayerManager {
             )
             if (_currentTrack.value?.id != track.id) return@launch
             if (stream == null) {
-                val offlineUri = DownloadManager.localUriFor(track.id)
-                val offlineMeta = DownloadManager.getDownloaded(track.id)
-                if (offlineMeta != null && offlineUri != null) {
-                    val fallbackOffline = ResolvedStream(
-                        videoId = track.id,
-                        url = offlineUri.toString(),
-                        fallbackHlsUrl = null,
-                        userAgent = StreamResolver.VISIONOS_UA,
-                        isHls = false,
-                        durationMs = (track.durationSec ?: 0) * 1000L,
-                        loudnessDb = null,
-                        codecLabel = "Offline ${offlineMeta.codecLabel}",
-                        bitrateKbps = offlineMeta.bitrateKbps,
-                    )
-                    _videoMode.value = false
+                val fallbackOffline = offlineStream(track)
+                if (fallbackOffline != null) {
+                    _videoMode.value = _preferredVideoMode.value && fallbackOffline.videoUrl != null
                     currentResolvedStream = fallbackOffline
-                    _hasVideo.value = false
+                    _hasVideo.value = fallbackOffline.videoUrl != null
                     updateStreamInfoBadge(fallbackOffline)
                     playResolvedStream(track, fallbackOffline, playImmediately)
                     prefetchNext()
@@ -729,6 +718,22 @@ object PlayerManager {
             playResolvedStream(track, stream, playImmediately)
             prefetchNext()
         }
+    }
+
+    private fun offlineStream(track: Track): ResolvedStream? {
+        val downloaded = DownloadManager.getDownloaded(track.id) ?: return null
+        val audio = DownloadManager.localUriFor(track.id) ?: return null
+        return ResolvedStream(
+            videoId = track.id,
+            url = audio.toString(),
+            videoUrl = DownloadManager.localVideoUriFor(track.id)?.toString(),
+            userAgent = StreamResolver.VISIONOS_UA,
+            isHls = false,
+            durationMs = (track.durationSec ?: 0) * 1000L,
+            loudnessDb = null,
+            codecLabel = "Offline ${downloaded.codecLabel}",
+            bitrateKbps = downloaded.bitrateKbps,
+        )
     }
 
     private fun playResolvedStream(
@@ -795,7 +800,7 @@ object PlayerManager {
             currentHasVideoTrackInPlayer = false
             updateStreamInfoBadge(stream)
             player.setMediaItem(audioItemBuilder.build(), startPositionMs)
-            if (!vUrl.isNullOrBlank() && !vUrl.contains(".m3u8")) {
+            if (!vUrl.isNullOrBlank() && !vUrl.contains(".m3u8") && !vUrl.startsWith("file:")) {
                 prewarmStreamBytes(track.id, vUrl, stream.userAgent, 768L * 1024L, isVideoWarm = true)
             }
         }
@@ -845,6 +850,7 @@ object PlayerManager {
             else -> return
         }
         val nextTrack = list[nextIdx]
+        if (DownloadManager.localUriFor(nextTrack.id) != null) return
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
             delay(450L)
