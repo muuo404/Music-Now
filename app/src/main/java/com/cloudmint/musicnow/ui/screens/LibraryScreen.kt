@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cloudmint.musicnow.data.DownloadManager
+import com.cloudmint.musicnow.data.DownloadFormat
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.formatByteSize
 import com.cloudmint.musicnow.model.BrowseTarget
@@ -88,6 +89,10 @@ import com.cloudmint.musicnow.ui.components.TrackRowItem
 import com.cloudmint.musicnow.ui.components.YtmPullToRefreshBox
 import com.cloudmint.musicnow.ui.components.liquidGlass
 import com.cloudmint.musicnow.ui.components.liquidPress
+import com.cloudmint.musicnow.ui.components.DownloadChoiceDialog
+import com.cloudmint.musicnow.ui.components.DownloadBatchUiState
+import com.cloudmint.musicnow.ui.components.displayName
+import com.cloudmint.musicnow.ui.components.rememberDownloadChooserState
 
 private enum class LibraryTab(val label: String) {
     LIKED("Liked"),
@@ -118,8 +123,9 @@ fun LibraryScreen(
     val savedCards by LocalStore.savedCards.collectAsState()
     val userPlaylists by LocalStore.userPlaylists.collectAsState()
     val downloadsList by DownloadManager.downloads.collectAsState()
+    val downloadStates by DownloadManager.downloadStates.collectAsState()
     val downloadedIds by DownloadManager.downloadedIds.collectAsState()
-    val downloadProgress by DownloadManager.downloadProgress.collectAsState()
+    val downloadPrefs by LocalStore.appPrefs.collectAsState()
     val downloadErrors by DownloadManager.downloadErrors.collectAsState()
 
     val session = accountState.session
@@ -139,9 +145,10 @@ fun LibraryScreen(
     var activeTab by remember { mutableStateOf(LibraryTab.LIKED) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    val downloadChooser = rememberDownloadChooserState()
 
     val totalPlaylistsCount = userPlaylists.size + synced.playlists.size
-    val totalOfflineBytes = remember(downloadsList) { downloadsList.sumOf { it.sizeBytes } }
+    val totalOfflineBytes = remember(downloadsList) { downloadsList.sumOf { it.sizeBytes + it.videoSizeBytes } }
     val cardShape = RoundedCornerShape((ytm.preset.cardRadiusDp + 2).dp)
 
     YtmPullToRefreshBox(
@@ -278,7 +285,11 @@ fun LibraryScreen(
                         )
                         LibraryHubTile(
                             title = "Downloads",
-                            subtitle = if (downloadsList.isEmpty()) "Offline" else "${downloadsList.size} • ${formatByteSize(totalOfflineBytes)}",
+                            subtitle = when {
+                                downloadStates.isNotEmpty() -> "${downloadStates.size} queued • ${downloadsList.size} saved"
+                                downloadsList.isEmpty() -> "Offline"
+                                else -> "${downloadsList.size} • ${formatByteSize(totalOfflineBytes)}"
+                            },
                             icon = Icons.Rounded.DownloadDone,
                             selected = activeTab == LibraryTab.DOWNLOADS,
                             onClick = { activeTab = LibraryTab.DOWNLOADS },
@@ -362,12 +373,12 @@ fun LibraryScreen(
                                     icon = Icons.Rounded.Shuffle,
                                     onClick = { PlayerManager.playQueue(likedTracks.shuffled(), 0) }
                                 )
-                                val allLikedDl = likedTracks.all { it.id in downloadedIds }
+                                val allLikedDl = likedTracks.all { DownloadManager.isDownloaded(it.id, downloadPrefs.defaultDownloadFormat) }
                                 ActionPill(
-                                    label = if (allLikedDl) "Downloaded" else "Download",
+                                    label = if (allLikedDl) "Download options" else "Download",
                                     icon = if (allLikedDl) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                                     onClick = {
-                                        if (!allLikedDl) DownloadManager.downloadTracks(likedTracks)
+                                        downloadChooser.request(likedTracks)
                                     }
                                 )
                             }
@@ -389,8 +400,29 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.DOWNLOADS -> {
-                    if (downloadProgress.isNotEmpty()) {
-                        items(downloadProgress.entries.toList(), key = { "dl_act_${it.key}" }) { (id, frac) ->
+                    item(key = "dl_location") {
+                        Text(
+                            "MusicNow > Library > Downloads (private app storage). Uninstalling the app removes offline copies.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ytm.textDim,
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        )
+                    }
+                    if (downloadStates.isNotEmpty() || DownloadBatchUiState.latest != null) {
+                        item(key = "dl_queue_summary") {
+                            val batch = DownloadBatchUiState.latest
+                            val done = batch?.trackIds?.count { it in downloadedIds && DownloadManager.isDownloaded(it, batch.format) } ?: 0
+                            Text(
+                                if (batch != null) "Last batch: $done/${batch.trackIds.size} complete • ${downloadStates.size} queued or active"
+                                else "Download queue • ${downloadsList.size} saved, ${downloadStates.size} queued or active",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ytm.text,
+                                modifier = Modifier.padding(horizontal = 18.dp)
+                            )
+                        }
+                    }
+                    if (downloadStates.isNotEmpty()) {
+                        items(downloadStates.entries.toList(), key = { "dl_act_${it.key}" }) { (id, status) ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -404,16 +436,24 @@ fun LibraryScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = if (frac > 0f) "Downloading track… ${(frac * 100).toInt()}%" else "Preparing download…",
+                                        text = status.track.title,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = ytm.text,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    LinearProgressIndicator(
-                                        progress = { frac.coerceAtLeast(0.05f) },
-                                        color = ytm.accent,
-                                        trackColor = ytm.glassMedium,
+                                    Text(
+                                        "${status.format.displayName} • ${status.phase.label}${status.progress?.let { " • ${(it * 100).toInt()}%" } ?: ""}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ytm.textDim,
+                                        maxLines = 2
+                                    )
+                                    if (status.progress != null) LinearProgressIndicator(
+                                        progress = { status.progress?.coerceIn(0f, 1f) ?: 0f },
+                                        color = ytm.accent, trackColor = ytm.glassMedium,
+                                        modifier = Modifier.fillMaxWidth().height(3.dp)
+                                    ) else LinearProgressIndicator(
+                                        color = ytm.accent, trackColor = ytm.glassMedium,
                                         modifier = Modifier.fillMaxWidth().height(3.dp)
                                     )
                                 }
@@ -445,7 +485,7 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = err,
+                                    text = "${downloadsList.firstOrNull { it.track.id == id }?.track?.title ?: likedTracks.firstOrNull { it.id == id }?.title ?: id}: $err",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ytm.textDim,
                                     modifier = Modifier.weight(1f)
@@ -460,7 +500,7 @@ fun LibraryScreen(
                         }
                     }
 
-                    if (downloadsList.isEmpty() && downloadProgress.isEmpty()) {
+                    if (downloadsList.isEmpty() && downloadStates.isEmpty() && downloadErrors.isEmpty()) {
                         item(key = "empty_dl") {
                             EmptyLibraryNote(
                                 icon = Icons.Rounded.Download,
@@ -496,17 +536,24 @@ fun LibraryScreen(
                         }
 
                         itemsIndexed(downloadsList, key = { _, d -> "dl_${d.track.id}" }) { idx, dl ->
-                            TrackRowItem(
-                                track = dl.track,
-                                isCurrent = currentTrack?.id == dl.track.id,
-                                isPlaying = isPlaying,
-                                isLiked = dl.track.id in likedIds,
-                                showAlbum = true,
-                                onClick = { PlayerManager.playQueue(dlTracks, idx) },
-                                onLikeToggle = { LocalStore.toggleLike(dl.track) },
-                                onMoreClick = { onTrackMenu(dl.track) },
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
+                            Column {
+                                TrackRowItem(
+                                    track = dl.track,
+                                    isCurrent = currentTrack?.id == dl.track.id,
+                                    isPlaying = isPlaying,
+                                    isLiked = dl.track.id in likedIds,
+                                    showAlbum = true,
+                                    onClick = { PlayerManager.playQueue(dlTracks, idx) },
+                                    onLikeToggle = { LocalStore.toggleLike(dl.track) },
+                                    onMoreClick = { onTrackMenu(dl.track) },
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                                Text(
+                                    "${if (DownloadManager.isDownloaded(dl.track.id, DownloadFormat.VIDEO_WITH_AUDIO)) "Video with audio" else "Audio only"} • ${formatByteSize(dl.sizeBytes + dl.videoSizeBytes)}",
+                                    style = MaterialTheme.typography.labelSmall, color = ytm.textDim,
+                                    modifier = Modifier.padding(start = 74.dp, bottom = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -798,6 +845,8 @@ fun LibraryScreen(
             }
         }
     }
+
+    DownloadChoiceDialog(downloadChooser)
 
     if (showNewPlaylistDialog) {
         AlertDialog(

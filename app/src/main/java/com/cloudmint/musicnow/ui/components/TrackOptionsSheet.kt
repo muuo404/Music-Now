@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cloudmint.musicnow.data.DownloadManager
+import com.cloudmint.musicnow.data.DownloadFormat
 import com.cloudmint.musicnow.data.LocalStore
 import kotlinx.coroutines.launch
 import com.cloudmint.musicnow.model.BrowseTarget
@@ -69,11 +70,13 @@ fun TrackOptionsSheet(
     val ytm = LocalYtmTheme.current
     val likedIds by LocalStore.likedIds.collectAsState()
     val downloadedIds by DownloadManager.downloadedIds.collectAsState()
-    val progressMap by DownloadManager.downloadProgress.collectAsState()
+    val downloadStates by DownloadManager.downloadStates.collectAsState()
     val playlists by LocalStore.userPlaylists.collectAsState()
     val isLiked = track.id in likedIds
     val isDownloaded = track.id in downloadedIds
-    val downloadProgress = progressMap[track.id]
+    val downloadStatus = downloadStates[track.id]
+    val isVideoDownloaded = DownloadManager.isDownloaded(track.id, DownloadFormat.VIDEO_WITH_AUDIO)
+    val chooser = rememberDownloadChooserState()
     val scope = rememberCoroutineScope()
     var exportNotice by remember(track.id) { mutableStateOf<String?>(null) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
@@ -165,8 +168,8 @@ fun TrackOptionsSheet(
                     onClick = { showPlaylistPicker = true }
                 )
                 when {
-                    downloadProgress != null -> {
-                        val pct = (downloadProgress * 100).toInt()
+                    downloadStatus != null -> {
+                        val pct = downloadStatus.progress?.let { (it * 100).toInt() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -176,14 +179,12 @@ fun TrackOptionsSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            CircularProgressIndicator(
-                                progress = { downloadProgress.coerceAtLeast(0.05f) },
-                                color = ytm.accent,
-                                strokeWidth = 2.2.dp,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            if (downloadStatus.progress != null) CircularProgressIndicator(
+                                progress = { downloadStatus.progress?.coerceIn(0f, 1f) ?: 0f },
+                                color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(22.dp)
+                            ) else CircularProgressIndicator(color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(22.dp))
                             Text(
-                                text = if (pct > 0) "Downloading ($pct%) • Tap to cancel" else "Starting download… • Tap to cancel",
+                                text = "${downloadStatus.format.displayName}: ${downloadStatus.phase.label}${pct?.let { " $it%" } ?: ""} • Tap to cancel",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = ytm.accent,
                                 maxLines = 1,
@@ -191,41 +192,42 @@ fun TrackOptionsSheet(
                             )
                         }
                     }
-                    isDownloaded -> {
-                        SheetActionRow(
-                            icon = Icons.Rounded.LibraryMusic,
-                            label = exportNotice ?: "Save copy to Music folder",
-                            iconTint = ytm.accent,
-                            onClick = {
-                                scope.launch {
-                                    val res = DownloadManager.saveCopyToDeviceMusic(track.id)
-                                    exportNotice = res.fold(
-                                        onSuccess = { it },
-                                        onFailure = { it.message ?: "Export failed" }
-                                    )
-                                }
-                            }
-                        )
-                        SheetActionRow(
-                            icon = Icons.Rounded.DeleteOutline,
-                            label = "Remove downloaded song",
-                            iconTint = Color(0xFFFF6B6B),
-                            onClick = {
-                                DownloadManager.removeDownload(track.id)
-                                onDismiss()
-                            }
-                        )
-                    }
                     else -> {
                         SheetActionRow(
-                            icon = Icons.Rounded.Download,
-                            label = "Download song",
+                            icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                            label = when {
+                                isVideoDownloaded -> "Video with audio saved • Download options"
+                                isDownloaded -> "Audio saved • Add video or download"
+                                else -> "Download song"
+                            },
                             iconTint = ytm.accent,
-                            onClick = {
-                                DownloadManager.downloadTrack(track)
-                                onDismiss()
-                            }
+                            onClick = { chooser.request(listOf(track)) }
                         )
+                        if (isDownloaded) {
+                            SheetActionRow(
+                                icon = Icons.Rounded.LibraryMusic,
+                                label = exportNotice ?: "Save copy to Music folder",
+                                iconTint = ytm.accent,
+                                onClick = {
+                                    scope.launch {
+                                        val res = DownloadManager.saveCopyToDeviceMusic(track.id)
+                                        exportNotice = res.fold(
+                                            onSuccess = { it },
+                                            onFailure = { it.message ?: "Export failed" }
+                                        )
+                                    }
+                                }
+                            )
+                            SheetActionRow(
+                                icon = Icons.Rounded.DeleteOutline,
+                                label = "Remove downloaded song",
+                                iconTint = Color(0xFFFF6B6B),
+                                onClick = {
+                                    DownloadManager.removeDownload(track.id)
+                                    onDismiss()
+                                }
+                            )
+                        }
                     }
                 }
                 track.album?.id?.let { albumId ->
@@ -274,6 +276,7 @@ fun TrackOptionsSheet(
             }
         }
     }
+    DownloadChoiceDialog(chooser)
 
     if (showCreatePlaylist) {
         AlertDialog(

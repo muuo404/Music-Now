@@ -345,18 +345,22 @@ fun TrackRowItem(
         }
 
         val downloadedIds by DownloadManager.downloadedIds.collectAsState()
-        val downloadProgress by DownloadManager.downloadProgress.collectAsState()
+        val downloadStates by DownloadManager.downloadStates.collectAsState()
         val isDownloaded = track.id in downloadedIds
-        val dlPct = downloadProgress[track.id]
+        val dlState = downloadStates[track.id]
 
-        if (dlPct != null) {
+        if (dlState != null) {
             Spacer(Modifier.width(6.dp))
-            CircularProgressIndicator(
-                progress = { dlPct.coerceAtLeast(0.05f) },
-                color = ytm.accent,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(14.dp)
-            )
+            if (dlState.progress != null) {
+                CircularProgressIndicator(
+                    progress = { dlState.progress.coerceAtLeast(0.02f) },
+                    color = ytm.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else {
+                CircularProgressIndicator(color = ytm.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+            }
         } else if (isDownloaded) {
             Spacer(Modifier.width(6.dp))
             Icon(

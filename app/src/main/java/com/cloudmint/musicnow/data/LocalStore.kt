@@ -34,6 +34,8 @@ data class AppPreferences(
     val showVisualizer: Boolean = true,
     val audioQuality: AudioQualityPref = AudioQualityPref.AUTO,
     val videoQuality: VideoQualityPref = VideoQualityPref.AUTO,
+    val askDownloadFormat: Boolean = true,
+    val defaultDownloadFormat: DownloadFormat = DownloadFormat.AUDIO_ONLY,
     val karaokeWordSync: Boolean = true,
     val lyricOffsetMs: Int = 0
 )
@@ -88,6 +90,8 @@ object LocalStore {
             showVisualizer = prefs.getBoolean("show_visualizer", true),
             audioQuality = runCatching { AudioQualityPref.valueOf(prefs.getString("audio_quality", "AUTO")!!) }.getOrDefault(AudioQualityPref.AUTO),
             videoQuality = runCatching { VideoQualityPref.valueOf(prefs.getString("video_quality", "AUTO")!!) }.getOrDefault(VideoQualityPref.AUTO),
+            askDownloadFormat = prefs.getBoolean("ask_download_format", true),
+            defaultDownloadFormat = runCatching { DownloadFormat.valueOf(prefs.getString("default_download_format", "AUDIO_ONLY")!!) }.getOrDefault(DownloadFormat.AUDIO_ONLY),
             karaokeWordSync = prefs.getBoolean("karaoke_word_sync", true),
             lyricOffsetMs = prefs.getInt("lyric_offset_ms", 0)
         )
@@ -107,6 +111,8 @@ object LocalStore {
             .putBoolean("show_visualizer", next.showVisualizer)
             .putString("audio_quality", next.audioQuality.name)
             .putString("video_quality", next.videoQuality.name)
+            .putBoolean("ask_download_format", next.askDownloadFormat)
+            .putString("default_download_format", next.defaultDownloadFormat.name)
             .putBoolean("karaoke_word_sync", next.karaokeWordSync)
             .putInt("lyric_offset_ms", next.lyricOffsetMs)
             .apply()

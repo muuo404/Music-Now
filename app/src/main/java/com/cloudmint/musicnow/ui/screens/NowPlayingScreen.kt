@@ -112,6 +112,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -123,6 +125,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.cloudmint.musicnow.R
 import com.cloudmint.musicnow.data.DownloadManager
+import com.cloudmint.musicnow.data.DownloadFormat
+import com.cloudmint.musicnow.ui.components.DownloadChoiceDialog
+import com.cloudmint.musicnow.ui.components.rememberDownloadChooserState
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.StreamResolver
 import com.cloudmint.musicnow.model.AudioQualityPref
@@ -714,6 +719,7 @@ private fun ArtPlayerBody(
 ) {
     val ytm = LocalYtmTheme.current
     val isRecord = ytm.preset.coverShape == CoverShape.RECORD
+    val downloadChooser = rememberDownloadChooserState()
     val coverShape = if (isRecord) CircleShape else RoundedCornerShape(ytm.preset.coverRadiusDp.dp)
 
     val spinAngle = if (isRecord && isPlaying && !showVideo) {
@@ -1102,9 +1108,11 @@ private fun ArtPlayerBody(
 
         // Bottom utility pills (Lyrics, Download, EQ/Speed & Sleep, Queue)
         val downloadedIds by DownloadManager.downloadedIds.collectAsState()
-        val downloadProgress by DownloadManager.downloadProgress.collectAsState()
+        val downloadStates by DownloadManager.downloadStates.collectAsState()
+        val status = downloadStates[track.id]
         val isDownloaded = track.id in downloadedIds
-        val dlPct = downloadProgress[track.id]
+        val hasVideo = DownloadManager.isDownloaded(track.id, DownloadFormat.VIDEO_WITH_AUDIO)
+        val dlPct = status?.progress
 
         Row(
             modifier = Modifier
@@ -1129,26 +1137,28 @@ private fun ArtPlayerBody(
             LiquidGlassButton(
                 onClick = {
                     when {
-                        dlPct != null -> DownloadManager.cancelDownload(track.id)
-                        !isDownloaded -> DownloadManager.downloadTrack(track)
+                        status != null -> DownloadManager.cancelDownload(track.id)
+                        else -> downloadChooser.request(listOf(track))
                     }
                 },
                 size = 44.dp,
-                tint = if (isDownloaded || dlPct != null) ytm.accent.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.28f),
-                highlightAlpha = if (isDownloaded || dlPct != null) 0.48f else 0.34f,
-                glowTint = if (isDownloaded || dlPct != null) ytm.accent else null
+                tint = if (isDownloaded || status != null) ytm.accent.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.28f),
+                highlightAlpha = if (isDownloaded || status != null) 0.48f else 0.34f,
+                glowTint = if (isDownloaded || status != null) ytm.accent else null
             ) {
-                if (dlPct != null) {
-                    CircularProgressIndicator(
-                        progress = { dlPct.coerceAtLeast(0.08f) },
-                        color = ytm.accent,
-                        strokeWidth = 2.2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (status != null) {
+                    if (dlPct != null) CircularProgressIndicator(
+                        progress = { dlPct.coerceIn(0f, 1f) }, color = ytm.accent,
+                        strokeWidth = 2.2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "${status.phase.label}, tap to cancel" }
+                    ) else CircularProgressIndicator(color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "${status.phase.label}, tap to cancel" })
                 } else {
                     Icon(
                         imageVector = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                        contentDescription = if (isDownloaded) "Downloaded" else "Download song",
+                        contentDescription = when {
+                            hasVideo -> "Video with audio downloaded, tap for download choices"
+                            isDownloaded -> "Audio downloaded, tap for download choices"
+                            else -> "Download song"
+                        },
                         tint = if (isDownloaded) ytm.accent else Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.size(20.dp)
                     )
@@ -1182,6 +1192,7 @@ private fun ArtPlayerBody(
                 )
             }
         }
+        DownloadChoiceDialog(downloadChooser)
     }
 }
 
