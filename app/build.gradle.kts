@@ -20,10 +20,12 @@ android {
         applicationId = "com.cloudmint.musicnow"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "CRASH_REPORT_URL", "\"${System.getenv("CRASH_REPORT_URL") ?: ""}\"")
     }
 
     signingConfigs {
@@ -55,6 +57,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -83,6 +86,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.androidx.workmanager.ktx)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

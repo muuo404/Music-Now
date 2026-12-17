@@ -21,3 +21,8 @@
 *.keystore
 keystore.properties
 local.properties
+server/node_modules/
+server/dist/
+server/.vercel/
+server/.env*
+!server/.env.example

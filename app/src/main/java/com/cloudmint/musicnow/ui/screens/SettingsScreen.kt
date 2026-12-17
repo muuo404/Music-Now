@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
+import com.cloudmint.musicnow.crash.CrashReporter
 import com.cloudmint.musicnow.data.DownloadManager
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.SpotifyPlaylistEntry
@@ -916,6 +917,16 @@ fun SettingsScreen(
                         }
                     )
                 }
+                SettingsDivider()
+                val crashOptedOut = CrashReporter.isOptedOut(ctx)
+                SettingToggleRow(
+                    title = "Crash reporting",
+                    desc = "Automatically send technical crash/freeze reports to help improve reliability. Reports are kept until manually deleted by operators.",
+                    checked = !crashOptedOut,
+                    onCheckedChange = { enabled ->
+                        CrashReporter.setOptOut(ctx, !enabled)
+                    }
+                )
                 SettingsDivider()
                 Text("MusicNow $installedVersion", style = MaterialTheme.typography.titleMedium, color = ytm.text)
                 Text(
