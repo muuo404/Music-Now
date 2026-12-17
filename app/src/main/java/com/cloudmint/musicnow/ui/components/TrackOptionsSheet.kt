@@ -65,6 +65,7 @@ import com.cloudmint.musicnow.theme.LocalYtmTheme
 fun TrackOptionsSheet(
     track: Track,
     onDismiss: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onNavigate: (BrowseTarget) -> Unit
 ) {
     val ytm = LocalYtmTheme.current
@@ -174,7 +175,7 @@ fun TrackOptionsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { DownloadManager.cancelDownload(track.id) }
+                                .clickable(onClick = onOpenDownloads)
                                 .padding(horizontal = 20.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -184,7 +185,7 @@ fun TrackOptionsSheet(
                                 color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(22.dp)
                             ) else CircularProgressIndicator(color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(22.dp))
                             Text(
-                                text = "${downloadStatus.format.displayName}: ${downloadStatus.phase.label}${pct?.let { " $it%" } ?: ""} • Tap to cancel",
+                                text = "${downloadStatus.format.displayName}: ${downloadStatus.phase.label}${pct?.let { " $it%" } ?: ""} • Open Downloads",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = ytm.accent,
                                 maxLines = 1,

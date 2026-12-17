@@ -133,6 +133,7 @@ private fun MusicNowRoot(vm: AppViewModel, installedVersion: String, onViewRelea
     val currentRoute = backStack.lastOrNull() ?: NavRoute.Home
     val nowPlayingOpen by vm.nowPlayingOpen.collectAsState()
     val trackForMenu by vm.selectedTrackForMenu.collectAsState()
+    val openDownloadsRequest by vm.openDownloadsRequest.collectAsState()
 
     val homeState by vm.homeState.collectAsState()
     val exploreState by vm.exploreState.collectAsState()
@@ -236,6 +237,8 @@ private fun MusicNowRoot(vm: AppViewModel, installedVersion: String, onViewRelea
                     NavRoute.Library -> LibraryScreen(
                         accountState = accountState,
                         bottomPadding = bottomPadding,
+                        openDownloadsRequest = openDownloadsRequest,
+                        onDownloadsRequestConsumed = vm::consumeOpenDownloadsRequest,
                         onOpenTarget = { vm.openTarget(it) },
                         onOpenLocalPlaylist = { vm.navigateTo(NavRoute.LocalPlaylist(it)) },
                         onTrackMenu = { vm.openTrackMenu(it) },
@@ -389,6 +392,7 @@ private fun MusicNowRoot(vm: AppViewModel, installedVersion: String, onViewRelea
         ) {
             NowPlayingScreen(
                 onDismiss = { vm.openNowPlaying(false) },
+                onOpenDownloads = vm::openDownloads,
                 onNavigateTarget = { vm.openTarget(it) },
                 onTrackMenu = { vm.openTrackMenu(it) }
             )
@@ -398,6 +402,7 @@ private fun MusicNowRoot(vm: AppViewModel, installedVersion: String, onViewRelea
             TrackOptionsSheet(
                 track = track,
                 onDismiss = { vm.openTrackMenu(null) },
+                onOpenDownloads = vm::openDownloads,
                 onNavigate = { target ->
                     vm.openNowPlaying(false)
                     vm.openTarget(target)

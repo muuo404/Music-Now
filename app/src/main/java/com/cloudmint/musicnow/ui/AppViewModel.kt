@@ -161,6 +161,9 @@ class AppViewModel : ViewModel() {
 
     private val _backStack = MutableStateFlow<List<NavRoute>>(listOf(NavRoute.Home))
     val backStack: StateFlow<List<NavRoute>> = _backStack.asStateFlow()
+    private val _openDownloadsRequest = MutableStateFlow<Long?>(null)
+    val openDownloadsRequest: StateFlow<Long?> = _openDownloadsRequest.asStateFlow()
+    private var downloadsRequestSequence = 0L
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
@@ -228,6 +231,7 @@ class AppViewModel : ViewModel() {
     }
 
     fun selectTab(tab: NavRoute) {
+        if (tab != NavRoute.Library) _openDownloadsRequest.value = null
         if (currentRoute == tab) {
             when (tab) {
                 NavRoute.Home -> loadHome(_homeState.value.selectedChipParams)
@@ -237,6 +241,17 @@ class AppViewModel : ViewModel() {
             return
         }
         _backStack.value = listOf(tab)
+    }
+
+    fun openDownloads() {
+        _selectedTrackForMenu.value = null
+        _nowPlayingOpen.value = false
+        selectTab(NavRoute.Library)
+        _openDownloadsRequest.value = ++downloadsRequestSequence
+    }
+
+    fun consumeOpenDownloadsRequest(request: Long) {
+        if (_openDownloadsRequest.value == request) _openDownloadsRequest.value = null
     }
 
     fun navigateTo(route: NavRoute) {

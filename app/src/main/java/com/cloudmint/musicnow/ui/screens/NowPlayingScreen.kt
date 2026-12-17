@@ -168,6 +168,7 @@ private enum class NowPlayingTab(val label: String) {
 @Composable
 fun NowPlayingScreen(
     onDismiss: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onNavigateTarget: (BrowseTarget) -> Unit,
     onTrackMenu: (Track) -> Unit,
     modifier: Modifier = Modifier
@@ -469,6 +470,7 @@ fun NowPlayingScreen(
                                 },
                                 onOpenLyrics = { activeTab = NowPlayingTab.LYRICS },
                                 onOpenQueue = { activeTab = NowPlayingTab.UP_NEXT },
+                                onOpenDownloads = onOpenDownloads,
                                 onOpenAudioSheet = { showAudioSheet = true }
                             )
                         }
@@ -715,6 +717,7 @@ private fun ArtPlayerBody(
     onDragSheetRelease: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenAudioSheet: () -> Unit
 ) {
     val ytm = LocalYtmTheme.current
@@ -1137,7 +1140,7 @@ private fun ArtPlayerBody(
             LiquidGlassButton(
                 onClick = {
                     when {
-                        status != null -> DownloadManager.cancelDownload(track.id)
+                        status != null -> onOpenDownloads()
                         else -> downloadChooser.request(listOf(track))
                     }
                 },
@@ -1149,8 +1152,8 @@ private fun ArtPlayerBody(
                 if (status != null) {
                     if (dlPct != null) CircularProgressIndicator(
                         progress = { dlPct.coerceIn(0f, 1f) }, color = ytm.accent,
-                        strokeWidth = 2.2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "${status.phase.label}, tap to cancel" }
-                    ) else CircularProgressIndicator(color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "${status.phase.label}, tap to cancel" })
+                        strokeWidth = 2.2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "${status.phase.label}, open Downloads" }
+                    ) else CircularProgressIndicator(color = ytm.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "${status.phase.label}, open Downloads" })
                 } else {
                     Icon(
                         imageVector = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
