@@ -4,13 +4,22 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
+import com.cloudmint.musicnow.BuildConfig
 import androidx.compose.runtime.Immutable
 import com.cloudmint.musicnow.model.Track
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -20,16 +29,51 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.Call
 import kotlin.coroutines.coroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** Only running tracks occupy slots; the insertion-ordered pending set never creates waiting jobs. */
+internal class DownloadSlots {
+    private val pending = LinkedHashSet<String>()
+    private val running = HashSet<String>()
+    fun enqueue(id: String): Boolean = if (id in running) false else pending.add(id)
+    fun cancel(id: String): Boolean = pending.remove(id)
+    fun take(limit: Int): List<String> = buildList {
+        while (running.size < limit.coerceIn(1, 6) && pending.isNotEmpty()) {
+            val id = pending.first()
+            pending.remove(id)
+            running.add(id)
+            add(id)
+        }
+    }
+    fun finish(id: String) { running.remove(id) }
+    fun contains(id: String): Boolean = id in pending || id in running
+    val activeCount: Int get() = running.size
+}
+
+internal fun retryAfterMs(header: String?, nowMs: Long): Long? {
+    val raw = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val seconds = raw.toLongOrNull()
+    if (seconds != null) return (seconds.coerceIn(0, 30) * 1000L)
+    val date = runCatching {
+        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("GMT")
+            isLenient = false
+        }.parse(raw)?.time
+    }.getOrNull() ?: return null
+    return (date - nowMs).coerceIn(0L, 30_000L)
+}
+
+private class DownloadHttpException(val status: Int, val retryAfter: String?, phase: DownloadPhase) :
+    IOException("HTTP $status downloading ${phase.label.lowercase()}")
 
 @Immutable
 data class DownloadedTrack(
@@ -87,9 +131,22 @@ fun sanitizedDownloadFileName(track: Track, ext: String): String {
 object DownloadManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val concurrency = Semaphore(2)
+    private val slots = DownloadSlots()
+    private val pending = LinkedHashMap<String, Pair<Track, DownloadFormat>>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
+    private var unmetered = false
+    private var throttleCount = 0
+    private var lastThrottleMs = 0L
+    private var reducedUntilMs = 0L
+    private var transferredBytes = 0L
+    private var transferStartedMs = 0L
+    private lateinit var connectivity: ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refreshNetwork()
+        override fun onLost(network: Network) = refreshNetwork()
+        override fun onAvailable(network: Network) = refreshNetwork()
+    }
 
     private lateinit var prefs: SharedPreferences
     private lateinit var downloadsDir: File
@@ -119,6 +176,50 @@ object DownloadManager {
         // Clean stale temp files left by an interrupted process
         downloadsDir.listFiles { _, name -> name.endsWith(".part") }?.forEach { it.delete() }
         loadPersisted()
+        connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        refreshNetwork()
+        connectivity.registerDefaultNetworkCallback(networkCallback)
+        scope.launch { LocalStore.appPrefs.collect { synchronized(stateLock) { startPendingLocked() } } }
+    }
+
+    private fun refreshNetwork() {
+        val metered = runCatching {
+            connectivity.activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+        }.getOrDefault(false)
+        synchronized(stateLock) {
+            unmetered = metered
+            startPendingLocked()
+        }
+    }
+
+    private fun startPendingLocked() {
+        val settings = LocalStore.appPrefs.value
+        val limit = if (unmetered) settings.wifiDownloadLimit else settings.mobileDownloadLimit
+        val effective = if (System.currentTimeMillis() < reducedUntilMs) (limit - 1).coerceAtLeast(1) else limit
+        if (slots.activeCount == 0 && pending.isNotEmpty()) {
+            transferredBytes = 0L
+            transferStartedMs = 0L
+        }
+        slots.take(effective).forEach { id ->
+            val (track, format) = pending.remove(id) ?: return@forEach
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                try {
+                    performDownload(track, format)
+                } catch (e: Exception) {
+                    if (e !is CancellationException && activeJobs[id] == coroutineContext[Job])
+                        setError(id, e.message ?: "Download failed")
+                } finally {
+                    synchronized(stateLock) {
+                        if (activeJobs.remove(id, coroutineContext[Job])) clearStatus(id)
+                        slots.finish(id)
+                        startPendingLocked()
+                    }
+                }
+            }
+            activeJobs[id] = job
+            job.start()
+        }
     }
 
     fun isDownloaded(trackId: String): Boolean = trackId in _downloadedIds.value
@@ -164,24 +265,12 @@ object DownloadManager {
     fun downloadTrack(track: Track, format: DownloadFormat = DownloadFormat.AUDIO_ONLY): Boolean {
         if (!::downloadsDir.isInitialized) return false
         synchronized(stateLock) {
-            if (isDownloaded(track.id, format) || activeJobs.containsKey(track.id)) return false
+            if (isDownloaded(track.id, format) || slots.contains(track.id)) return false
             clearError(track.id)
             setStatus(DownloadStatus(track, format, DownloadPhase.QUEUED))
-            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try {
-                concurrency.withPermit {
-                    performDownload(track, format)
-                }
-            } catch (e: Exception) {
-                if (e !is CancellationException && activeJobs[track.id] == coroutineContext[Job]) {
-                    setError(track.id, e.message ?: "Download failed")
-                }
-            } finally {
-                if (activeJobs.remove(track.id, coroutineContext[Job])) clearStatus(track.id)
-            }
-            }
-            activeJobs[track.id] = job
-            job.start()
+            pending[track.id] = track to format
+            slots.enqueue(track.id)
+            startPendingLocked()
             return true
         }
     }
@@ -190,11 +279,18 @@ object DownloadManager {
         tracks.distinctBy { it.id }.count { downloadTrack(it, format) }
 
     fun cancelDownload(trackId: String) {
-        activeJobs.remove(trackId)?.cancel()
-        activeCalls.remove(trackId)?.cancel()
-        clearStatus(trackId)
-        if (::downloadsDir.isInitialized) {
-            listOf("$trackId.part", "$trackId.audio.part", "$trackId.video.part").forEach { File(downloadsDir, it).delete() }
+        synchronized(stateLock) {
+            pending.remove(trackId)
+            slots.cancel(trackId)
+            activeJobs[trackId]?.cancel()
+            activeCalls[trackId]?.cancel()
+            clearStatus(trackId)
+            // Running jobs own their .part files until their finally block completes.
+            if (!activeJobs.containsKey(trackId) && ::downloadsDir.isInitialized) {
+                listOf("$trackId.part", "$trackId.audio.part", "$trackId.video.part")
+                    .forEach { File(downloadsDir, it).delete() }
+            }
+            startPendingLocked()
         }
     }
 
@@ -212,7 +308,7 @@ object DownloadManager {
     }
 
     fun clearAllDownloads() {
-        activeJobs.keys.toList().forEach { cancelDownload(it) }
+        synchronized(stateLock) { (pending.keys + activeJobs.keys).toList().forEach { cancelDownload(it) } }
         synchronized(stateLock) {
             downloadsDir.listFiles()?.forEach { runCatching { it.delete() } }
             persistListLocked(emptyList())
@@ -312,38 +408,79 @@ object DownloadManager {
     }
 
     private suspend fun transfer(trackId: String, url: String, agent: String, part: File,
-                                 phase: DownloadPhase, weight: Float, offset: Float) {
-        part.delete()
-        updateStatus(trackId, phase)
+                                  phase: DownloadPhase, weight: Float, offset: Float) {
         val req = Request.Builder().url(url).header("User-Agent", agent).build()
-        val call = YtmApi.httpClient.newCall(req)
-        activeCalls[trackId] = call
-        try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code} downloading ${phase.label.lowercase()}")
-                if (phase == DownloadPhase.VIDEO && resp.header("Content-Type")?.contains("mpegurl", true) == true)
-                    error("Video stream is an HLS manifest, not an MP4 file")
-                val body = resp.body ?: error("Empty download body")
-                val total = body.contentLength()
-                var written = 0L
-                body.byteStream().use { input ->
-                    FileOutputStream(part).use { output ->
-                        val buf = ByteArray(32 * 1024)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buf)
-                            if (read == -1) break
-                            output.write(buf, 0, read)
-                            written += read
-                            updateProgress(trackId, phase, if (total > 0) offset + weight * written.toFloat() / total else null)
+        repeat(3) { attempt ->
+            coroutineContext.ensureActive()
+            part.delete()
+            updateStatus(trackId, phase)
+            val call = YtmApi.httpClient.newCall(req)
+            activeCalls[trackId] = call
+            val started = System.currentTimeMillis()
+            try {
+                coroutineContext.ensureActive()
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) throw DownloadHttpException(resp.code, resp.header("Retry-After"), phase)
+                    if (phase == DownloadPhase.VIDEO && resp.header("Content-Type")?.contains("mpegurl", true) == true)
+                        error("Video stream is an HLS manifest, not an MP4 file")
+                    val body = resp.body ?: error("Empty download body")
+                    val total = body.contentLength()
+                    var written = 0L
+                    body.byteStream().use { input ->
+                        FileOutputStream(part).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                output.write(buf, 0, read)
+                                written += read
+                                updateProgress(trackId, phase, if (total > 0) offset + weight * written.toFloat() / total else null)
+                            }
+                            output.fd.sync()
                         }
-                        output.fd.sync()
+                    }
+                    if (written <= 0) error("Downloaded file was empty")
+                    if (BuildConfig.DEBUG) synchronized(stateLock) {
+                        val now = System.currentTimeMillis()
+                        if (transferStartedMs == 0L) transferStartedMs = started
+                        transferredBytes += written
+                        val seconds = (now - transferStartedMs).coerceAtLeast(1L) / 1000.0
+                        Log.d("DownloadManager", "${phase.label}: $written bytes in ${now - started} ms; " +
+                            "aggregate ${String.format(Locale.US, "%.0f", transferredBytes / seconds)} B/s, " +
+                            "${slots.activeCount} active")
                     }
                 }
-                if (written <= 0) error("Downloaded file was empty")
+                return
+            } catch (e: IOException) {
+                coroutineContext.ensureActive()
+                val code = (e as? DownloadHttpException)?.status
+                if (code == 429 || code == 503) recordThrottle()
+                if (attempt == 2 || (code != null && code !in setOf(408, 429, 500, 502, 503, 504))) throw e
+                val backoff = (500L shl attempt) + kotlin.random.Random.nextLong(0, 251)
+                val wait = if (code == 429 || code == 503)
+                    retryAfterMs((e as DownloadHttpException).retryAfter, System.currentTimeMillis()) ?: backoff
+                    else backoff
+                delay(wait)
+            } finally {
+                activeCalls.remove(trackId, call)
             }
-        } finally {
-            activeCalls.remove(trackId, call)
+        }
+    }
+
+    private fun recordThrottle() {
+        synchronized(stateLock) {
+            val now = System.currentTimeMillis()
+            throttleCount = if (now - lastThrottleMs <= 60_000) throttleCount + 1 else 1
+            lastThrottleMs = now
+            if (throttleCount >= 2) {
+                reducedUntilMs = now + 60_000
+                scope.launch {
+                    delay(60_000)
+                    synchronized(stateLock) { startPendingLocked() }
+                }
+                throttleCount = 0
+            }
         }
     }
 
@@ -362,7 +499,7 @@ object DownloadManager {
 
     private fun updateProgress(trackId: String, phase: DownloadPhase, progress: Float?) {
         synchronized(stateLock) {
-            val previous = _downloadStates.value[trackId]
+            val previous = _downloadStates.value[trackId] ?: return
             if (previous?.phase == phase && progress != null && previous.progress != null &&
                 progress < 1f && progress - previous.progress < 0.01f) return
             _downloadStates.value[trackId]?.let { setStatus(it.copy(phase = phase, progress = progress)) }

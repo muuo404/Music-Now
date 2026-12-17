@@ -890,6 +890,26 @@ fun SettingsScreen(
                     }
                 }
                 SettingsDivider()
+                Text("Unmetered/Wi-Fi simultaneous downloads: ${prefs.wifiDownloadLimit}", style = MaterialTheme.typography.titleMedium, color = ytm.text)
+                Text("More parallel tracks can use more bandwidth and battery on unmetered networks.", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
+                Slider(
+                    value = prefs.wifiDownloadLimit.toFloat(),
+                    onValueChange = { value -> LocalStore.updatePrefs { it.copy(wifiDownloadLimit = value.roundToInt().coerceIn(1, 6)) } },
+                    valueRange = 1f..6f,
+                    steps = 4,
+                    colors = SliderDefaults.colors(thumbColor = ytm.accent, activeTrackColor = ytm.accent)
+                )
+                SettingsDivider()
+                Text("Mobile/metered simultaneous downloads: ${prefs.mobileDownloadLimit}", style = MaterialTheme.typography.titleMedium, color = ytm.text)
+                Text("Parallel downloads can consume mobile data faster; unknown networks use this limit.", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
+                Slider(
+                    value = prefs.mobileDownloadLimit.toFloat(),
+                    onValueChange = { value -> LocalStore.updatePrefs { it.copy(mobileDownloadLimit = value.roundToInt().coerceIn(1, 6)) } },
+                    valueRange = 1f..6f,
+                    steps = 4,
+                    colors = SliderDefaults.colors(thumbColor = ytm.accent, activeTrackColor = ytm.accent)
+                )
+                SettingsDivider()
                 Text("MusicNow > Library > Downloads (private app storage)", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
                 Text("Uninstalling MusicNow removes offline copies. Save copy to Music folder exports audio separately.", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
             }
