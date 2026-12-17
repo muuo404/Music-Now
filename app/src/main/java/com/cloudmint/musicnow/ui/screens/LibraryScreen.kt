@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cloudmint.musicnow.data.DownloadManager
 import com.cloudmint.musicnow.data.DownloadFormat
+import com.cloudmint.musicnow.data.DownloadPhase
+import com.cloudmint.musicnow.data.DownloadStatus
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.formatByteSize
 import com.cloudmint.musicnow.model.BrowseTarget
@@ -103,11 +106,20 @@ private enum class LibraryTab(val label: String) {
     QUEUE("Queue")
 }
 
+internal fun downloadsTileSubtitle(statuses: Collection<DownloadStatus>, savedCount: Int, savedBytes: Long): String {
+    if (statuses.isEmpty()) return if (savedCount == 0) "Offline" else "$savedCount • ${formatByteSize(savedBytes)}"
+    val current = statuses.firstOrNull { it.phase != DownloadPhase.QUEUED } ?: statuses.first()
+    return "${current.track.title} • ${current.format.displayName}" +
+        if (statuses.size > 1) " +${statuses.size - 1} more" else ""
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     accountState: AccountUiState,
     bottomPadding: PaddingValues,
+    openDownloadsRequest: Long? = null,
+    onDownloadsRequestConsumed: (Long) -> Unit = {},
     onOpenTarget: (BrowseTarget) -> Unit,
     onOpenLocalPlaylist: (String) -> Unit,
     onTrackMenu: (Track) -> Unit,
@@ -143,6 +155,12 @@ fun LibraryScreen(
     val isPlaying by PlayerManager.isPlaying.collectAsState()
 
     var activeTab by remember { mutableStateOf(LibraryTab.LIKED) }
+    LaunchedEffect(openDownloadsRequest) {
+        openDownloadsRequest?.let {
+            activeTab = LibraryTab.DOWNLOADS
+            onDownloadsRequestConsumed(it)
+        }
+    }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     val downloadChooser = rememberDownloadChooserState()
@@ -285,11 +303,7 @@ fun LibraryScreen(
                         )
                         LibraryHubTile(
                             title = "Downloads",
-                            subtitle = when {
-                                downloadStates.isNotEmpty() -> "${downloadStates.size} queued • ${downloadsList.size} saved"
-                                downloadsList.isEmpty() -> "Offline"
-                                else -> "${downloadsList.size} • ${formatByteSize(totalOfflineBytes)}"
-                            },
+                            subtitle = downloadsTileSubtitle(downloadStates.values, downloadsList.size, totalOfflineBytes),
                             icon = Icons.Rounded.DownloadDone,
                             selected = activeTab == LibraryTab.DOWNLOADS,
                             onClick = { activeTab = LibraryTab.DOWNLOADS },
@@ -448,7 +462,9 @@ fun LibraryScreen(
                                         color = ytm.textDim,
                                         maxLines = 2
                                     )
-                                    if (status.progress != null) LinearProgressIndicator(
+                                    if (status.phase == DownloadPhase.QUEUED) {
+                                        Text("Waiting for a download slot", style = MaterialTheme.typography.labelSmall, color = ytm.textFaint)
+                                    } else if (status.progress != null) LinearProgressIndicator(
                                         progress = { status.progress?.coerceIn(0f, 1f) ?: 0f },
                                         color = ytm.accent, trackColor = ytm.glassMedium,
                                         modifier = Modifier.fillMaxWidth().height(3.dp)
@@ -463,7 +479,7 @@ fun LibraryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Cancel download",
+                                        contentDescription = "Cancel download of ${status.track.title}",
                                         tint = ytm.textDim,
                                         modifier = Modifier.size(18.dp)
                                     )
