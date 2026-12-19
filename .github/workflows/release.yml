@@ -51,6 +51,10 @@ jobs:
             if [ -z "${!name}" ]; then echo "Missing signing secret: $name"; exit 1; fi
           done
 
+      - name: Verify crash endpoint for tags
+        if: github.event_name == 'push'
+        run: ./gradlew :app:verifyCrashReportEndpoint --no-daemon
+
       - name: Build unsigned release APK
         run: ./gradlew assembleRelease -PciUnsignedRelease=true --no-daemon
 

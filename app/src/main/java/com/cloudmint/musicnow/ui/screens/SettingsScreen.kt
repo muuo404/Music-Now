@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import coil.imageLoader
 import com.cloudmint.musicnow.crash.CrashReporter
 import com.cloudmint.musicnow.data.DownloadManager
+import com.cloudmint.musicnow.data.DownloadFormat
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.SpotifyPlaylistEntry
 import com.cloudmint.musicnow.data.StreamResolver
@@ -91,6 +92,7 @@ import com.cloudmint.musicnow.ui.components.MusicCover
 import com.cloudmint.musicnow.ui.components.animatedLiquidGlass
 import com.cloudmint.musicnow.ui.components.liquidGlass
 import com.cloudmint.musicnow.ui.components.liquidPress
+import com.cloudmint.musicnow.ui.components.displayName
 import kotlin.math.roundToInt
 
 private val customSwatches = listOf(
@@ -863,6 +865,53 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        item(key = "set_downloads") {
+            SettingsCardSection(title = "Downloads") {
+                SettingToggleRow(
+                    title = "Ask every time",
+                    desc = "Choose audio or video each time you download a song or batch",
+                    checked = prefs.askDownloadFormat,
+                    onCheckedChange = { enabled -> LocalStore.updatePrefs { it.copy(askDownloadFormat = enabled) } }
+                )
+                SettingsDivider()
+                Text("Default format", style = MaterialTheme.typography.titleMedium, color = ytm.text)
+                Text("Used when Ask every time is off", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DownloadFormat.entries.forEach { format ->
+                        FilterChipPill(
+                            label = format.displayName,
+                            selected = prefs.defaultDownloadFormat == format,
+                            onClick = { LocalStore.updatePrefs { it.copy(defaultDownloadFormat = format) } }
+                        )
+                    }
+                }
+                SettingsDivider()
+                Text("Unmetered/Wi-Fi simultaneous downloads: ${prefs.wifiDownloadLimit}", style = MaterialTheme.typography.titleMedium, color = ytm.text)
+                Text("More parallel tracks can use more bandwidth and battery on unmetered networks.", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
+                Slider(
+                    value = prefs.wifiDownloadLimit.toFloat(),
+                    onValueChange = { value -> LocalStore.updatePrefs { it.copy(wifiDownloadLimit = value.roundToInt().coerceIn(1, 6)) } },
+                    valueRange = 1f..6f,
+                    steps = 4,
+                    colors = SliderDefaults.colors(thumbColor = ytm.accent, activeTrackColor = ytm.accent)
+                )
+                SettingsDivider()
+                Text("Mobile/metered simultaneous downloads: ${prefs.mobileDownloadLimit}", style = MaterialTheme.typography.titleMedium, color = ytm.text)
+                Text("Parallel downloads can consume mobile data faster; unknown networks use this limit.", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
+                Slider(
+                    value = prefs.mobileDownloadLimit.toFloat(),
+                    onValueChange = { value -> LocalStore.updatePrefs { it.copy(mobileDownloadLimit = value.roundToInt().coerceIn(1, 6)) } },
+                    valueRange = 1f..6f,
+                    steps = 4,
+                    colors = SliderDefaults.colors(thumbColor = ytm.accent, activeTrackColor = ytm.accent)
+                )
+                SettingsDivider()
+                Text("MusicNow > Library > Downloads (private app storage)", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
+                Text("Uninstalling MusicNow removes offline copies. Save copy to Music folder exports audio separately.", style = MaterialTheme.typography.bodySmall, color = ytm.textDim)
             }
         }
 

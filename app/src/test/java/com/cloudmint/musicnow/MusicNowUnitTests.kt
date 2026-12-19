@@ -5,6 +5,11 @@ import com.cloudmint.musicnow.data.NetworkTier
 import com.cloudmint.musicnow.data.SPOTIFY_FALLBACK_SECRET
 import com.cloudmint.musicnow.data.SpotifySource
 import com.cloudmint.musicnow.data.StreamResolver
+import com.cloudmint.musicnow.data.ResolvedStream
+import com.cloudmint.musicnow.data.DownloadFormat
+import com.cloudmint.musicnow.data.DownloadPhase
+import com.cloudmint.musicnow.data.DownloadStatus
+import com.cloudmint.musicnow.data.downloadableVideoUrl
 import com.cloudmint.musicnow.data.applySetCookieHeaders
 import com.cloudmint.musicnow.data.computeSapisidHashHeader
 import com.cloudmint.musicnow.data.computeSpotifyTotp
@@ -21,6 +26,7 @@ import com.cloudmint.musicnow.model.Track
 import com.cloudmint.musicnow.model.VideoQualityPref
 import com.cloudmint.musicnow.theme.ThemePresets
 import com.cloudmint.musicnow.ui.components.rubberBandOffset
+import com.cloudmint.musicnow.ui.screens.downloadsTileSubtitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -29,6 +35,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicNowUnitTests {
+
+    @Test
+    fun downloadsTile_prioritizesActiveTrackAndShowsFormatAndPendingCount() {
+        val waiting = DownloadStatus(Track("waiting", "Queued song"), DownloadFormat.AUDIO_ONLY, DownloadPhase.QUEUED)
+        val active = DownloadStatus(Track("active", "Current song"), DownloadFormat.VIDEO_WITH_AUDIO, DownloadPhase.VIDEO, 0.5f)
+        assertEquals("Current song • Video with audio +1 more", downloadsTileSubtitle(listOf(waiting, active), 0, 0))
+        assertEquals("Queued song • Audio only", downloadsTileSubtitle(listOf(waiting), 0, 0))
+        assertEquals("Offline", downloadsTileSubtitle(emptyList(), 0, 0))
+        assertEquals("2 • 1 KB", downloadsTileSubtitle(emptyList(), 2, 1024))
+    }
+
+    @Test
+    fun downloadVideo_requiresProgressiveMp4_notHlsFallback() {
+        val base = ResolvedStream("id", "https://host/audio", videoUrl = "https://host/master.m3u8",
+            userAgent = "test", isHls = false, durationMs = 0, loudnessDb = null, codecLabel = "AAC", bitrateKbps = 128)
+        assertNull(downloadableVideoUrl(base))
+        assertNull(downloadableVideoUrl(base.copy(videoHeight = 720)))
+        assertEquals("https://host/video", downloadableVideoUrl(base.copy(videoUrl = "https://host/video", videoHeight = 720)))
+        assertEquals("Video with audio", DownloadFormat.VIDEO_WITH_AUDIO.label)
+    }
 
     @Test
     fun thumb_sized_preserves_square_crop_and_updates_dimensions() {

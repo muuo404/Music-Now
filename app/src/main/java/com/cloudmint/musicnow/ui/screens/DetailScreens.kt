@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.cloudmint.musicnow.data.DownloadManager
+import com.cloudmint.musicnow.data.DownloadFormat
 import com.cloudmint.musicnow.data.LocalStore
 import com.cloudmint.musicnow.data.YtmApi
 import com.cloudmint.musicnow.model.ArtistMoreTarget
@@ -83,6 +84,8 @@ import com.cloudmint.musicnow.ui.components.ShelfHeader
 import com.cloudmint.musicnow.ui.components.SkeletonFeed
 import com.cloudmint.musicnow.ui.components.TrackRowItem
 import com.cloudmint.musicnow.ui.components.YtmPullToRefreshBox
+import com.cloudmint.musicnow.ui.components.DownloadChoiceDialog
+import com.cloudmint.musicnow.ui.components.rememberDownloadChooserState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,8 +104,9 @@ fun CollectionDetailScreen(
     val isPlaying by PlayerManager.isPlaying.collectAsState()
     val likedIds by LocalStore.likedIds.collectAsState()
     val savedCards by LocalStore.savedCards.collectAsState()
-    val downloadedIds by DownloadManager.downloadedIds.collectAsState()
-    val downloadProgress by DownloadManager.downloadProgress.collectAsState()
+    val downloadStates by DownloadManager.downloadStates.collectAsState()
+    val downloadPrefs by LocalStore.appPrefs.collectAsState()
+    val downloadChooser = rememberDownloadChooserState()
 
     if (state.loading && state.collection == null) {
         SkeletonFeed(modifier = modifier.padding(bottomPadding))
@@ -246,18 +250,18 @@ fun CollectionDetailScreen(
                             onClick = { onToggleSave(col) }
                         )
                         if (col.tracks.isNotEmpty()) {
-                            val dlDoneCount = col.tracks.count { it.id in downloadedIds }
-                            val dlActiveCount = col.tracks.count { it.id in downloadProgress }
+                            val dlDoneCount = col.tracks.count { DownloadManager.isDownloaded(it.id, downloadPrefs.defaultDownloadFormat) }
+                            val dlActiveCount = col.tracks.count { it.id in downloadStates }
                             val allDownloaded = dlDoneCount == col.tracks.size
                             ActionPill(
                                 label = when {
-                                    allDownloaded -> "Downloaded"
+                                    allDownloaded -> "Download options"
                                     dlActiveCount > 0 -> "Downloading ($dlDoneCount/${col.tracks.size})"
                                     else -> "Download"
                                 },
                                 icon = if (allDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                                 onClick = {
-                                    if (!allDownloaded) DownloadManager.downloadTracks(col.tracks)
+                                    downloadChooser.request(col.tracks)
                                 }
                             )
                         }
@@ -296,6 +300,7 @@ fun CollectionDetailScreen(
         }
     }
     }
+    DownloadChoiceDialog(downloadChooser)
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -776,8 +781,9 @@ fun LocalPlaylistDetailScreen(
     val isPlaying by PlayerManager.isPlaying.collectAsState()
 
     val playlist = playlists.firstOrNull { it.id == playlistId }
-    val downloadedIds by DownloadManager.downloadedIds.collectAsState()
-    val downloadProgress by DownloadManager.downloadProgress.collectAsState()
+    val downloadStates by DownloadManager.downloadStates.collectAsState()
+    val downloadPrefs by LocalStore.appPrefs.collectAsState()
+    val downloadChooser = rememberDownloadChooserState()
     if (playlist == null) {
         Box(
             modifier = modifier
@@ -838,16 +844,16 @@ fun LocalPlaylistDetailScreen(
                         onClick = { if (playlist.tracks.isNotEmpty()) PlayerManager.playQueue(playlist.tracks.shuffled(), 0) }
                     )
                     if (playlist.tracks.isNotEmpty()) {
-                        val allDl = playlist.tracks.all { it.id in downloadedIds }
-                        val activeDl = playlist.tracks.any { it.id in downloadProgress }
+                        val allDl = playlist.tracks.all { DownloadManager.isDownloaded(it.id, downloadPrefs.defaultDownloadFormat) }
+                        val activeDl = playlist.tracks.any { it.id in downloadStates }
                         ActionPill(
                             label = when {
-                                allDl -> "Downloaded"
+                                allDl -> "Download options"
                                 activeDl -> "Downloading…"
                                 else -> "Download"
                             },
                             icon = if (allDl) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                            onClick = { if (!allDl) DownloadManager.downloadTracks(playlist.tracks) }
+                            onClick = { downloadChooser.request(playlist.tracks) }
                         )
                     }
                 }
@@ -886,4 +892,5 @@ fun LocalPlaylistDetailScreen(
             }
         }
     }
+    DownloadChoiceDialog(downloadChooser)
 }
